@@ -346,7 +346,7 @@ static int  g_optKeyIrToggle     = 'I';   /* Dedicated IR On/Off */
 static int  g_optKeyVisToggle    = 'O';   /* Dedicated Visible (#1 + #2) On/Off */
 static int  g_optKeyUnitIrToggle = 0;     /* Selected operator IR toggle */
 static int  g_optKeyUnitVisToggle= 0;     /* Selected operator Visible toggle */
-static int  g_optKeyEditorToggle = 0;     /* Live editor window hotkey */
+static int  g_optKeyEditorToggle = VK_OEM_4; /* Live editor window hotkey (default: [) */
 
 /* Runtime mission master states (toggled by dedicated keybinds) */
 static bool g_missionIrOn        = true;
@@ -1133,8 +1133,8 @@ static void load_settings_ini(void) {
     g_optKeyIrToggle      = clampi((int)GetPrivateProfileIntW(L"General", L"key_global_toggle",   'I', g_iniPath), 0, 254);
     g_optKeyVisToggle     = clampi((int)GetPrivateProfileIntW(L"General", L"key_vis_toggle",      'O', g_iniPath), 0, 254);
     g_optKeyUnitIrToggle  = clampi((int)GetPrivateProfileIntW(L"General", L"key_unit_toggle",      0,  g_iniPath), 0, 254);
-    g_optKeyUnitVisToggle = clampi((int)GetPrivateProfileIntW(L"General", L"key_unit_vis_toggle",  0,  g_iniPath), 0, 254);
-    g_optKeyEditorToggle  = clampi((int)GetPrivateProfileIntW(L"General", L"key_editor_toggle",    0,  g_iniPath), 0, 254);
+    g_optKeyUnitVisToggle = clampi((int)GetPrivateProfileIntW(L"General", L"key_unit_vis_toggle",  0,        g_iniPath), 0, 254);
+    g_optKeyEditorToggle  = clampi((int)GetPrivateProfileIntW(L"General", L"key_editor_toggle",    VK_OEM_4, g_iniPath), 0, 254);
 
     ir->pattern       = clampi((int)GetPrivateProfileIntW(L"Strobe", L"pattern", PATTERN_DOUBLE_PULSE, g_iniPath), 0, PATTERN_COUNT - 1);
     {
@@ -1187,7 +1187,7 @@ static void reset_all_defaults(void) {
     g_optKeyVisToggle     = 'O';
     g_optKeyUnitIrToggle  = 0;
     g_optKeyUnitVisToggle = 0;
-    g_optKeyEditorToggle  = 0;
+    g_optKeyEditorToggle  = VK_OEM_4;
     g_missionIrOn         = true;
     g_missionVisOn        = false;
     g_unitProfileCount    = 0;

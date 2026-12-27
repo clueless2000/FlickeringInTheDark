@@ -21,7 +21,7 @@ Automatically scans loaded 3D helmet & Blue Vector skin/cover models (`.khm`) in
 - **Dedicated IR On/Off Key:** `I` (customizable)
 - **Dedicated Visible On/Off Key:** `O` (toggles Visible #1 & #2 independently of IR, customizable)
 - **Selected Operator IR / Visible Toggle Keys:** Optional keybinds (customizable)
-- **Live 3-Channel Editor Window:** Click the **Strobe icon** in the in-mission **Esc menu** (or bind a custom hotkey).
+- **Live 3-Channel Editor Window:** Press **`[`** or click the **Strobe icon** in the in-mission **Esc menu** (customizable).
 
 ## Load Order & Compatibility
 - Place **after** unit/helmet mods (e.g., Blue Vector) and **immediately after `NVG & Thermal Customizer`**.
