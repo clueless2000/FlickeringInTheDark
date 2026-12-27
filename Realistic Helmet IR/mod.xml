@@ -1,0 +1,11 @@
+<Mod
+	title="Flickering in the Dark"
+	description="Realistic helmet-mounted IR strobes for Door Kickers 2. Automatically scans loaded 3D .khm helmet geometry (vanilla, Blue Vector, and all workshop helmet/skin mods) to place the IR emitter directly on the helmet strobe/crown, with live 3D offset fine-tuning, per-helmet overrides, authentic Hel-Star 6 / MS2000 strobe patterns, multi-unit flicker synchronization, adjustable glow/core/flare intensity, RGB color picker, NVG-aware True IR mode, keybinds, and movable in-mission editor window. 100% client-side, Co-op and Replay safe. Requires dk2ml 2.0.2+."
+	image="mod_image.jpg"
+	author="Local"
+	tags="Visual,Realism,Utility"
+	changeNotes="v1.0: Initial release. Live RAM .khm helmet crown/strobe auto-scanner, Blue Vector and multi-skin helmet compatibility, OpenGL 3.3 additive core+glow+flare IR renderer, Gen-3 White Phosphor IR defaults, Hel-Star 6 / MS2000 strobe patterns, multi-unit flicker sync modes, NVG-only True IR mode, native Esc-menu icon, and movable live in-mission editor."
+	languageMod=""
+	gameVersion="116"
+	version="1.0"
+/>
