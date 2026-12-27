@@ -1,21 +1,27 @@
-# Flickering in the Dark (Helmet IR Strobes) — v1.0
+# Flickering in the Dark (Helmet IR + Dual Visible V-Lite Strobes) — v1.0
 
-**Realistic, customizable helmet-mounted IR strobes for Door Kickers 2.**  
-Automatically scans loaded 3D helmet models (`.khm`) in memory (vanilla, Blue Vector, and other workshop helmet mods) and mounts a realistic glowing IR strobe right on top—complete with authentic Hel-Star 6 & MS2000 blink patterns, NVG-only "True IR" mode, multi-unit sync, and a live in-mission editor.
+**Realistic, customizable helmet-mounted IR strobes and dual visible V-Lite beacons for Door Kickers 2.**  
+Automatically scans loaded 3D helmet & Blue Vector skin/cover models (`.khm`) in memory to mount an authentic top-rear IR strobe plus 1 or 2 rear-side visible V-Lite lights—complete with 5 optical light shapes, independent per-light colors & patterns, dedicated IR/Visible hotkeys, multi-unit sync, and a live 3-channel in-mission editor.
 
 ## Features
-- **Automatic 3D Helmet Scanning:** Scans loaded `.khm` helmet models once per session (cached in memory) to place the IR light directly on modeled helmet strobes or the top-rear helmet crown. Automatically ignores chin straps, headsets, NVG tubes, and patches, and handles multi-skin helmet packs without offset drift.
-- **Authentic Tactical Strobe Patterns:** Steady, Single Blink (MS2000), Double-Pulse (Hel-Star 6), Triple-Pulse, and Irregular Flicker—with adjustable flash speed (Hz), flash length, and NVG phosphor afterglow.
-- **Multi-Unit Flicker Sync:** Independent (Desynced), Synced (All Units), or Synced by Team Color.
-- **True IR (NVG-Aware) or Visible Mode:** Invisible in daylight and active on night maps under NVG by default; toggleable for visible-spectrum strobes on day maps.
-- **Full Visual Customization:** RGB color presets (Gen-3 White Phosphor, P43 Green, Amber, Red, Blue), Core Flare Intensity, Outer Glow Intensity, Starburst Lens Flare, Core Size, Glow Radius, and Master Brightness.
-- **Live 3D Offset & Per-Helmet Overrides:** Fine-tune placement `(Up/Down, Left/Right, Forward/Back)` live in-mission and bake custom offsets per `.khm` helmet model.
-- **Smart Opt-In Filters:** Friendly Only, Require Helmet Equipped, Disable on Downed/Dead, Hide in Fog of War, and optional 3D Wall/Roof Occlusion.
+- **3 Independent Light Channels (`IR Strobe` + `Visible #1` + `Visible #2`):**
+  - **IR Strobe:** Top-rear helmet crown/Hel-Star 6 anchor, Gen-3 White Phosphor (`218, 246, 255`), True IR (NVG/night-only) by default.
+  - **Visible #1 (Primary V-Lite):** Works day & night regardless of night maps; defaults to **Tactical Green** (`95, 255, 115`) steady V-Lite Bar hugging the helmet's rear flank.
+  - **Visible #2 (Secondary V-Lite):** Independent second visible light on the opposite rear flank; defaults to **Tactical Blue** (`65, 165, 255`) single-blink V-Lite Bar so a single helmet can run distinct colors, shapes, and patterns simultaneously.
+- **Automatic `.khm` Helmet & BV Skin 3D Analysis (1-Slot vs 2-Slot Auto Presets):**
+  - Scans loaded `.khm` meshes once per session (cached in RAM) across vanilla helmets, Blue Vector multi-skin helmets, and layered scrim/tape/cover skins.
+  - Automatically snaps V-Lite mounts onto the helmet's rear-lateral shell surface and detects side-rail obstructions (flashlights/cameras) to choose **2 symmetric V-Lites** when both flanks are clear or **1 clean V-Lite** on the unobstructed flank/rear shell.
+  - Layered BV covers/scrims automatically bump anchor clearance outward so lights never bury inside helmet covers.
+- **5 Analytical Optical Shapes (OpenGL 3.3 SDF Shader):**
+  - `Round / Dome (Hel-Star)`, `V-Lite Bar (Straight)`, `Curved V-Lite (Arc)`, `Oval / Diffuser`, and `Dual-LED (Twin Diode)`—with helmet-tangent heading rotation plus adjustable aspect ratio and angle per channel.
+- **Full Per-Channel Customization:**
+  - Independent RGB color & presets, pattern (`Steady`, `Single Blink`, `Double-Pulse`, `Triple-Pulse`, `Irregular`), Hz, Duty, Afterglow, Multi-Unit Sync (`Independent`, `Synced All`, `Synced by Team Color`), Core/Glow/Flare intensity & size, and per-channel `.khm` 3D offset overrides.
 
 ## Controls & In-Game Settings
-- **Global IR On/Off:** `I` (customizable)
-- **Selected Operator IR Toggle:** Optional keybind (customizable)
-- **Live Editor Window:** Click the **Strobe icon** in the in-mission **Esc menu** (or bind a custom hotkey).
+- **Dedicated IR On/Off Key:** `I` (customizable)
+- **Dedicated Visible On/Off Key:** `O` (toggles Visible #1 & #2 independently of IR, customizable)
+- **Selected Operator IR / Visible Toggle Keys:** Optional keybinds (customizable)
+- **Live 3-Channel Editor Window:** Click the **Strobe icon** in the in-mission **Esc menu** (or bind a custom hotkey).
 
 ## Load Order & Compatibility
 - Place **after** unit/helmet mods (e.g., Blue Vector) and **immediately after `NVG & Thermal Customizer`**.
