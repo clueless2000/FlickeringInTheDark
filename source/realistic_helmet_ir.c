@@ -44,6 +44,7 @@
 
 #include "dk2ml/dk2ml.h"
 #include "helmet_modules_3d.h"
+#include "default_helmet_offsets.h"
 
 #define MOD_NAME         "Flickering in the Dark"
 #define MOD_VERSION      "1.1"
@@ -390,6 +391,7 @@ typedef struct GLProcs {
     GLint   uShellLightCol;
     GLint   uShellParams;
     GLint   uShellSceneFlags;
+    GLint   uShellLightMetrics;
     GLint   uShellShadowMap;
     GLuint  shellUniformsBlockIdx;
     GLuint  shellBoundUboSlot;
@@ -1023,7 +1025,7 @@ static float get_default_shell_scale(int shellModel) {
      * Calibrated per real-world footprint across both compact vanilla & larger modded shells. */
     switch (shellModel) {
         case SHELL_HELSTAR6:  return 0.96f;
-        case SHELL_VLITE:     return 0.94f;
+        case SHELL_VLITE:     return 0.84f;
         case SHELL_MS2000:    return 0.90f;
         case SHELL_MANTA:     return 0.98f;
         case SHELL_TRILOBYTE: return 0.96f;
@@ -1487,8 +1489,33 @@ static void save_model_overrides_section(int ch, const wchar_t* secName) {
     }
 }
 
+static void seed_default_model_overrides(void) {
+    for (int ch = 0; ch < CH_COUNT; ++ch) g_modelOverrideCount[ch] = 0;
+    const size_t n = sizeof(k_defaultHelmetOffsets) / sizeof(k_defaultHelmetOffsets[0]);
+    for (size_t i = 0; i < n; ++i) {
+        const DefaultHelmetOffsetSeed* s = &k_defaultHelmetOffsets[i];
+        ResolvedPhysicalModule phys;
+        memset(&phys, 0, sizeof(phys));
+        phys.upCm          = s->upCm;
+        phys.sideCm        = s->sideCm;
+        phys.fwdCm         = s->fwdCm;
+        phys.shellModel    = s->shellModel;
+        phys.shellScale    = s->shellScale;
+        phys.shellYawDeg   = s->yawDeg;
+        phys.shellPitchDeg = s->pitchDeg;
+        phys.shellRollDeg  = s->rollDeg;
+        phys.shellColorR   = s->colorR;
+        phys.shellColorG   = s->colorG;
+        phys.shellColorB   = s->colorB;
+        phys.shape         = s->shape;
+        phys.shapeAspect   = s->shapeAspect;
+        phys.shapeAngleDeg = s->shapeAngleDeg;
+        phys.skinHasShell  = true;
+        set_skin_shell_override(s->ch, s->key, &phys);
+    }
+}
+
 static void load_model_overrides_section(int ch, const wchar_t* secName) {
-    g_modelOverrideCount[ch] = 0;
     wchar_t secBuf[16384];
     DWORD len = GetPrivateProfileSectionW(secName, secBuf, (DWORD)(sizeof(secBuf) / sizeof(secBuf[0])), g_iniPath);
     if (len == 0) return;
@@ -1843,7 +1870,7 @@ static void load_settings_ini(void) {
     g_optVisStartOn       = GetPrivateProfileIntW(L"General", L"vis_start_on",        0, g_iniPath) != 0;
     g_optAutoSkipBuiltIn  = GetPrivateProfileIntW(L"General", L"auto_skip_builtin",   1, g_iniPath) != 0;
     g_missionVisOn        = g_optVisStartOn;
-    g_optVisSlotPolicy    = clampi((int)GetPrivateProfileIntW(L"General", L"vis_slot_policy", VIS_POLICY_AUTO, g_iniPath), 0, VIS_POLICY_COUNT - 1);
+    g_optVisSlotPolicy    = clampi((int)GetPrivateProfileIntW(L"General", L"vis_slot_policy", VIS_POLICY_FORCE_2, g_iniPath), 0, VIS_POLICY_COUNT - 1);
 
     g_optKeyIrToggle      = clampi((int)GetPrivateProfileIntW(L"General", L"key_global_toggle",   'I', g_iniPath), 0, 254);
     g_optKeyVisToggle     = clampi((int)GetPrivateProfileIntW(L"General", L"key_vis_toggle",      'O', g_iniPath), 0, 254);
@@ -1900,6 +1927,7 @@ static void load_settings_ini(void) {
     load_channel_struct_ini(&g_ch[CH_VIS1], L"Visible1");
     load_channel_struct_ini(&g_ch[CH_VIS2], L"Visible2");
 
+    seed_default_model_overrides();
     load_model_overrides_section(CH_IR,   L"ModelOffsets");
     load_model_overrides_section(CH_VIS1, L"ModelOffsets_Vis1");
     load_model_overrides_section(CH_VIS2, L"ModelOffsets_Vis2");
@@ -1916,7 +1944,7 @@ static void reset_all_defaults(void) {
     g_optHideInFow        = true;
     g_optOccludeWalls     = false;
     g_optVisStartOn       = false;
-    g_optVisSlotPolicy    = VIS_POLICY_AUTO;
+    g_optVisSlotPolicy    = VIS_POLICY_FORCE_2;
     g_optKeyIrToggle      = 'I';
     g_optKeyVisToggle     = 'O';
     g_optKeyUnitIrToggle  = 0;
@@ -1925,7 +1953,7 @@ static void reset_all_defaults(void) {
     g_missionIrOn         = true;
     g_missionVisOn        = false;
     g_unitProfileCount    = 0;
-    for (int ch = 0; ch < CH_COUNT; ++ch) g_modelOverrideCount[ch] = 0;
+    seed_default_model_overrides();
     save_settings_ini();
 }
 
@@ -2092,23 +2120,20 @@ static VliteCandidate eval_vlite_candidate(const KhmMeshView* meshes, int meshCo
     float el = elevDeg * (PI_F / 180.0f);
     float az = azDeg   * (PI_F / 180.0f);
     float ce = cosf(el), se = sinf(el);
-    Vec3 bd = vec3_norm((Vec3){ se, sgn * ce * sinf(az), ce * cosf(az) });
+    Vec3 bd   = vec3_norm((Vec3){ se, sgn * ce * sinf(az), ce * cosf(az) });
+    Vec3 upT  = vec3_norm((Vec3){ ce, -sgn * se * sinf(az), -se * cosf(az) });
+    Vec3 fwdT = vec3_norm((Vec3){ 0.0f, sgn * cosf(az), -sinf(az) });
 
-    Vec3 upRef = { 1.0f, 0.0f, 0.0f };
-    Vec3 fwdT = vec3_norm(vec3_cross(upRef, bd));
-    if (fwdT.z > 0.0f) fwdT = vec3_scale(fwdT, -1.0f);
-    Vec3 upT  = vec3_norm(vec3_cross(fwdT, bd));
-    if (upT.x < 0.0f)  upT  = vec3_scale(upT,  -1.0f);
-
+    /* diagDeg = tilt angle measured from UP toward flank forward (FTHS Hydra right V-Lite ~20 deg) */
     float da = diagDeg * (PI_F / 180.0f);
-    Vec3 diagT = vec3_norm(vec3_add(vec3_scale(upT, sinf(da)), vec3_scale(fwdT, cosf(da))));
+    Vec3 diagT = vec3_norm(vec3_add(vec3_scale(upT, cosf(da)), vec3_scale(fwdT, sinf(da))));
     Vec3 perpT = vec3_norm(vec3_cross(bd, diagT));
 
-    float sc = 0.94f * clampf(domeR / 0.125f, 0.78f, 1.15f);
-    const float uOff[5] = { -0.044f, -0.022f, 0.0f, 0.022f, 0.044f };
+    float sc = 0.84f * clampf(domeR / 0.125f, 0.78f, 1.15f);
+    const float uOff[5] = { -0.048f, -0.024f, 0.0f, 0.024f, 0.048f };
     Vec3  pL[5];
     float tL[5];
-    float tMaxRay = domeR * 1.55f;
+    float tMaxRay = domeR * 1.65f;
 
     for (int k = 0; k < 5; ++k) {
         Vec3 dir = vec3_norm(vec3_add(bd, vec3_scale(diagT, (uOff[k] * sc) / domeR)));
@@ -2119,13 +2144,12 @@ static VliteCandidate eval_vlite_candidate(const KhmMeshView* meshes, int meshCo
 
     Vec3  pU, pD;
     float tU = 0.0f, tD = 0.0f;
-    if (!khm_raycast_outer_multi(meshes, meshCount, C, vec3_norm(vec3_add(bd, vec3_scale(perpT,  (0.012f * sc) / domeR))), 0.05f, tMaxRay, &pU, NULL, &tU)) return r;
-    if (!khm_raycast_outer_multi(meshes, meshCount, C, vec3_norm(vec3_add(bd, vec3_scale(perpT, -(0.012f * sc) / domeR))), 0.05f, tMaxRay, &pD, NULL, &tD)) return r;
+    if (!khm_raycast_outer_multi(meshes, meshCount, C, vec3_norm(vec3_add(bd, vec3_scale(perpT,  (0.011f * sc) / domeR))), 0.05f, tMaxRay, &pU, NULL, &tU)) return r;
+    if (!khm_raycast_outer_multi(meshes, meshCount, C, vec3_norm(vec3_add(bd, vec3_scale(perpT, -(0.011f * sc) / domeR))), 0.05f, tMaxRay, &pD, NULL, &tD)) return r;
 
-    float allT[7] = { tL[0], tL[1], tL[2], tL[3], tL[4], tU, tD };
     float maxStep = -1e9f, minStep = 1e9f;
-    for (int k = 0; k < 7; ++k) {
-        float st = allT[k] - domeR;
+    for (int k = 0; k < 5; ++k) {
+        float st = tL[k] - domeR;
         if (st > maxStep) maxStep = st;
         if (st < minStep) minStep = st;
     }
@@ -2166,8 +2190,9 @@ static VliteCandidate eval_vlite_candidate(const KhmMeshView* meshes, int meshCo
     float lift = clampf(maxDelta - 0.0006f, -0.0020f, 0.0065f);
     Vec3 origin = vec3_add(pL[2], vec3_scale(smoothN, lift));
 
-    /* Measure residual gap/penetration at all 5 stations after seating */
+    /* Measure residual gap/penetration at all 5 centerline stations + 4 outer V-Lite body corners */
     float maxAbsErr = 0.0f;
+    float maxCornerBuried = 0.0f;
     for (int k = 0; k < 5; ++k) {
         float u      = uOff[k] * sc;
         float curveY = vlite_curve_y(uOff[k]) * sc;
@@ -2182,15 +2207,36 @@ static VliteCandidate eval_vlite_candidate(const KhmMeshView* meshes, int meshCo
         }
         if (fabsf(gap) > maxAbsErr) maxAbsErr = fabsf(gap);
     }
+    const float cU[6] = { -0.024f, -0.024f, 0.0f, 0.0f, 0.024f, 0.024f };
+    const float cW[6] = { -0.014f,  0.014f, -0.014f, 0.014f, -0.014f, 0.014f };
+    Vec3 sidePerp = vec3_norm(vec3_cross(smoothN, tang));
+    for (int k = 0; k < 6; ++k) {
+        float u      = cU[k] * sc;
+        float w      = cW[k] * sc;
+        float curveY = vlite_curve_y(cU[k]) * sc;
+        Vec3  vlPt   = vec3_add(origin, vec3_add(vec3_scale(tang, u),
+                                vec3_add(vec3_scale(sidePerp, w), vec3_scale(smoothN, curveY))));
+        Vec3  dv     = vec3_sub(vlPt, C);
+        float rVl    = vec3_len(dv);
+        Vec3  hPt;
+        float th     = 0.0f;
+        if (khm_raycast_outer_multi(meshes, meshCount, C, vec3_norm(dv), 0.05f, domeR * 1.65f, &hPt, NULL, &th)) {
+            float buried = th - rVl;
+            if (buried > maxCornerBuried) maxCornerBuried = buried;
+        }
+    }
 
     float cost = 0.0f;
     if (maxStep > 0.012f)   cost += (maxStep - 0.012f) * 3500.0f;
     if (minStep < -0.014f)  cost += (-0.014f - minStep) * 1500.0f;
     if (maxJump  > 0.0055f) cost += (maxJump  - 0.0055f) * 3000.0f;
     if (maxSpike > 0.0030f) cost += (maxSpike - 0.0030f) * 4500.0f;
+    if (maxCornerBuried > 0.0065f) cost += (maxCornerBuried - 0.0065f) * 5500.0f;
     cost += maxAbsErr * 2800.0f;
     if (maxDelta - minDelta > 0.004f) cost += (maxDelta - minDelta - 0.004f) * 2000.0f;
     cost += fabsf(elevDeg - idealElev) * 0.45f + fabsf(azDeg - idealAz) * 0.35f;
+    Vec3 botPt = vec3_sub(origin, vec3_scale(tang, 0.048f * sc));
+    if (botPt.x < meshes[0].bmin.x - 0.008f) cost += 140.0f;
 
     r.valid = true;
     r.pos   = origin;
@@ -2362,94 +2408,139 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
         }
     }
 
-    /* 3. Surface-Conforming Multi-Candidate Diagonal V-Lite Solver (4x4 rear-quarter Velcro sweep):
-     *    Conforms to curved domes, AirFrame overlaps, helmet covers/scrim & automatically dodges
-     *    side flashlights, cameras, ear-pro mounts and rear battery packs! */
-    const float elevs[4]  = { 28.0f, 35.0f, 42.0f, 49.0f };
-    const float azs[4]    = { 34.0f, 44.0f, 52.0f, 60.0f };
-    const float idealElev = 30.0f;
-    const float idealAz   = 48.0f;
-    const float diagDeg   = 48.0f;
+    /* 3. Surface-Conforming Décalcomanie (Exact Mirror-Symmetric) Lower-Rear V-Lite Solver:
+     *    Modeled after the clean lower-rear right V-Lite on FTHS Hydra (elev~16, az~30-34, diag~18).
+     *    Always keeps VIS1 on Right (Y<0) and VIS2 on Left (Y>0) — never swaps sides — and enforces
+     *    exact Y=0 mirror symmetry (décalcomanie) while clearing asymmetric helmet bumps/pouches! */
+    const float elevs[5]  = { 12.0f, 16.0f, 20.0f, 24.0f, 28.0f };
+    const float azs[7]    = { 26.0f, 28.0f, 30.0f, 32.0f, 34.0f, 36.0f, 40.0f };
+    const float idealElev = 16.0f;
+    const float idealAz   = 30.0f;
+    const float diagDeg   = 18.0f;
 
-    VliteCandidate grid[2][16];
+    VliteCandidate grid[2][35];
     for (int s = 0; s < 2; ++s) {
         float sgn = (s == 0) ? -1.0f : 1.0f;
         int idx   = 0;
-        for (int ie = 0; ie < 4; ++ie) {
-            for (int ia = 0; ia < 4; ++ia) {
+        for (int ie = 0; ie < 5; ++ie) {
+            for (int ia = 0; ia < 7; ++ia) {
                 grid[s][idx++] = eval_vlite_candidate(meshes, meshCount, C, domeR, sgn,
                                                       elevs[ie], azs[ia], diagDeg, idealElev, idealAz);
             }
         }
     }
 
-    /* Prefer mirror-symmetric placement whenever both flanks have a clean patch */
-    int   bestSym      = -1;
-    float bestSymScore = 1e9f;
-    for (int k = 0; k < 16; ++k) {
-        if (grid[0][k].valid && grid[1][k].valid &&
-            grid[0][k].score < 24.0f && grid[1][k].score < 24.0f) {
-            float scPair = grid[0][k].score + grid[1][k].score;
-            if (scPair < bestSymScore) {
-                bestSymScore = scPair;
-                bestSym      = k;
+    /* Select the cleanest mirror-symmetric (elev, az) pair across both flanks */
+    int   bestPair      = -1;
+    float bestPairScore = 1e9f;
+    for (int k = 0; k < 35; ++k) {
+        if (grid[0][k].valid && grid[1][k].valid) {
+            float rR = vec3_len(vec3_sub(grid[0][k].pos, C));
+            float rL = vec3_len(vec3_sub(grid[1][k].pos, C));
+            float asymPen = fabsf(rR - rL) * 1800.0f;
+            float scPair = grid[0][k].score + grid[1][k].score + asymPen;
+            if (scPair < bestPairScore) {
+                bestPairScore = scPair;
+                bestPair      = k;
             }
         }
     }
 
     VliteCandidate chosen[2];
-    if (bestSym >= 0) {
-        chosen[0] = grid[0][bestSym];
-        chosen[1] = grid[1][bestSym];
+    memset(chosen, 0, sizeof(chosen));
+    chosen[0].score = 1e9f;
+    chosen[1].score = 1e9f;
+
+    if (bestPair >= 0) {
+        /* Enforce exact Y=0 décalcomanie mirror symmetry!
+         * Prefer Right flank (grid[0]) as reference unless Left flank is substantially cleaner,
+         * then mirror across Y=0 and apply identical minimal outward normal lift if either flank
+         * needs clearance so neither side clips into the helmet mesh. */
+        const VliteCandidate* cR = &grid[0][bestPair];
+        const VliteCandidate* cL = &grid[1][bestPair];
+        Vec3 refPos, refNorm, refTang;
+        if (cR->score <= cL->score + 12.0f) {
+            refPos  = cR->pos;
+            refNorm = cR->norm;
+            refTang = cR->tang;
+        } else {
+            refPos  = (Vec3){ cL->pos.x,  -cL->pos.y,  cL->pos.z  };
+            refNorm = (Vec3){ cL->norm.x, -cL->norm.y, cL->norm.z };
+            refTang = (Vec3){ cL->tang.x, -cL->tang.y, cL->tang.z };
+        }
+        float scV = 0.84f * clampf(domeR / 0.125f, 0.78f, 1.15f);
+        const float uOffV[5] = { -0.048f, -0.024f, 0.0f, 0.024f, 0.048f };
+        float maxBuried = 0.0f;
+        for (int side = 0; side < 2; ++side) {
+            float ys = (side == 0) ? 1.0f : -1.0f;
+            Vec3 pS = { refPos.x,  refPos.y  * ys, refPos.z  };
+            Vec3 nS = { refNorm.x, refNorm.y * ys, refNorm.z };
+            Vec3 tS = { refTang.x, refTang.y * ys, refTang.z };
+            for (int k = 0; k < 5; ++k) {
+                float u  = uOffV[k] * scV;
+                float cy = vlite_curve_y(uOffV[k]) * scV;
+                Vec3 vlPt = vec3_add(pS, vec3_add(vec3_scale(tS, u), vec3_scale(nS, cy)));
+                Vec3 dv   = vec3_sub(vlPt, C);
+                float rVl = vec3_len(dv);
+                Vec3 hPt; float th = 0.0f;
+                if (khm_raycast_outer_multi(meshes, meshCount, C, vec3_norm(dv), 0.05f, domeR * 1.65f, &hPt, NULL, &th)) {
+                    float buried = th - rVl;
+                    if (buried > maxBuried) maxBuried = buried;
+                }
+            }
+        }
+        float symLift = clampf(maxBuried, 0.0f, 0.0045f);
+        if (symLift > 0.0002f) {
+            refPos = vec3_add(refPos, vec3_scale(refNorm, symLift));
+        }
+        chosen[0].valid = true;
+        chosen[0].pos   = refPos;
+        chosen[0].norm  = refNorm;
+        chosen[0].tang  = refTang;
+        chosen[0].score = cR->score;
+
+        chosen[1].valid = true;
+        chosen[1].pos   = (Vec3){ refPos.x,  -refPos.y,  refPos.z  };
+        chosen[1].norm  = (Vec3){ refNorm.x, -refNorm.y, refNorm.z };
+        chosen[1].tang  = (Vec3){ refTang.x, -refTang.y, refTang.z };
+        chosen[1].score = cL->score;
     } else {
         for (int s = 0; s < 2; ++s) {
             int   bi = -1;
             float bs = 1e9f;
-            for (int k = 0; k < 16; ++k) {
+            for (int k = 0; k < 35; ++k) {
                 if (grid[s][k].valid && grid[s][k].score < bs) {
                     bs = grid[s][k].score;
                     bi = k;
                 }
             }
             if (bi >= 0) chosen[s] = grid[s][bi];
-            else {
-                memset(&chosen[s], 0, sizeof(chosen[s]));
-                chosen[s].score = 1e9f;
-            }
+        }
+        if (chosen[0].valid && !chosen[1].valid) {
+            chosen[1]       = chosen[0];
+            chosen[1].pos.y = -chosen[0].pos.y;
+            chosen[1].norm.y= -chosen[0].norm.y;
+            chosen[1].tang.y= -chosen[0].tang.y;
+        } else if (chosen[1].valid && !chosen[0].valid) {
+            chosen[0]       = chosen[1];
+            chosen[0].pos.y = -chosen[1].pos.y;
+            chosen[0].norm.y= -chosen[1].norm.y;
+            chosen[0].tang.y= -chosen[1].tang.y;
         }
     }
 
-    bool obsR = (!chosen[0].valid) || (chosen[0].score > 85.0f);
-    bool obsL = (!chosen[1].valid) || (chosen[1].score > 85.0f);
+    bool obsR = (!chosen[0].valid) || (chosen[0].score > 95.0f);
+    bool obsL = (!chosen[1].valid) || (chosen[1].score > 95.0f);
     if (outObsR) *outObsR = obsR;
     if (outObsL) *outObsL = obsL;
 
-    if (chosen[0].valid && chosen[1].valid && !obsR && !obsL) {
-        *outAutoVisCount = 2;
+    /* ALWAYS keep VIS1 = Right (Y<0) and VIS2 = Left (Y>0) — never swap channels! */
+    if (chosen[0].valid && chosen[1].valid) {
+        *outAutoVisCount = (!obsR && !obsL) ? 2 : 1;
         for (int s = 0; s < 2; ++s) {
             outVisPos[s]  = chosen[s].pos;
             outVisNorm[s] = chosen[s].norm;
             outVisTang[s] = chosen[s].tang;
-        }
-    } else if (chosen[0].valid && !obsR) {
-        *outAutoVisCount = 1;
-        outVisPos[0]  = chosen[0].pos;
-        outVisNorm[0] = chosen[0].norm;
-        outVisTang[0] = chosen[0].tang;
-        if (chosen[1].valid) {
-            outVisPos[1]  = chosen[1].pos;
-            outVisNorm[1] = chosen[1].norm;
-            outVisTang[1] = chosen[1].tang;
-        }
-    } else if (chosen[1].valid && !obsL) {
-        *outAutoVisCount = 1;
-        outVisPos[0]  = chosen[1].pos;
-        outVisNorm[0] = chosen[1].norm;
-        outVisTang[0] = chosen[1].tang;
-        if (chosen[0].valid) {
-            outVisPos[1]  = chosen[0].pos;
-            outVisNorm[1] = chosen[0].norm;
-            outVisTang[1] = chosen[0].tang;
         }
     } else {
         Vec3 dRear = vec3_norm((Vec3){ 0.35f, 0.0f, 0.936f });
@@ -3016,9 +3107,9 @@ static const char* const k_strobeFragSrc =
     "    float nr   = dCore / coreRad;\n"
     "    float core = exp(-nr * nr * 2.85) * coreInt;\n"
     "\n"
-    "    /* Layer 2: Multi-band exponential bloom halo */\n"
-    "    float haloInner = exp(-dHalo * 6.0) * 0.62;\n"
-    "    float haloOuter = exp(-dHalo * 2.5) * 0.19;\n"
+    "    /* Layer 2: Multi-band exponential bloom halo (wider, luminous NVG tube bloom in IR mode!) */\n"
+    "    float haloInner = exp(-dHalo * mix(5.4, 6.0, isVis)) * mix(0.76, 0.62, isVis);\n"
+    "    float haloOuter = exp(-dHalo * mix(2.1, 2.5, isVis)) * mix(0.26, 0.19, isVis);\n"
     "    float glow      = (haloInner + haloOuter) * glowInt;\n"
     "\n"
     "    /* Layer 3: Optical diffraction starburst / lens flare spikes */\n"
@@ -3032,11 +3123,12 @@ static const char* const k_strobeFragSrc =
     "    float energy = (core + glow + flare) * pulse * master * edgeFade;\n"
     "    if (energy <= 0.0005) discard;\n"
     "\n"
-    "    /* White-hot center saturation (vivid outer color, crisp bright core) */\n"
-    "    float hotScale = mix(0.48, 0.56, isVis);\n"
-    "    float hotCap   = mix(0.82, 0.88, isVis);\n"
-    "    float hotMix   = clamp(core * pulse * hotScale, 0.0, hotCap);\n"
-    "    vec3  rgb      = mix(uColor, vec3(1.0, 1.0, 1.0), hotMix) * energy;\n"
+    "    /* Real-world NVG white-hot IR saturation (blinding pure white core & phosphor halo in IR mode) */\n"
+    "    float hotScale  = mix(0.92, 0.56, isVis);\n"
+    "    float hotCap    = mix(0.99, 0.88, isVis);\n"
+    "    float irHaloHot = (1.0 - isVis) * clamp(glow * pulse * 0.75, 0.0, 0.78);\n"
+    "    float hotMix    = clamp(max(core * pulse * hotScale, irHaloHot), 0.0, hotCap);\n"
+    "    vec3  rgb       = mix(uColor, vec3(1.0, 1.0, 1.0), hotMix) * energy;\n"
     "    outColor = vec4(rgb, clamp(energy, 0.0, 1.0));\n"
     "}\n";
 
@@ -3178,6 +3270,7 @@ static bool init_gl_resources(void) {
                 g_gl.uShellLightCol        = g_gl.GetUniformLocation(sp, "uLightColor");
                 g_gl.uShellParams          = g_gl.GetUniformLocation(sp, "uShellParams");
                 g_gl.uShellSceneFlags      = g_gl.GetUniformLocation(sp, "uSceneFlags");
+                g_gl.uShellLightMetrics    = g_gl.GetUniformLocation(sp, "uLightMetrics");
                 g_gl.uShellShadowMap       = g_gl.GetUniformLocation(sp, "uShadowMap");
                 g_gl.shellUniformsBlockIdx = g_gl.GetUniformBlockIndex
                                                  ? g_gl.GetUniformBlockIndex(sp, "uniforms")
@@ -4028,39 +4121,67 @@ static void render_helmet_strobes(const uint8_t* renderer) {
             float pulse = evaluate_light_profile_intensity(&lp, c, timeSec, entId, teamCol);
             if (pulse <= 0.002f) continue;
 
-            /* Position, 3D module, scale & yaw/pitch/roll come from Helmet Skin (or Global),
-             * locking Pass 2 light emitter 1:1 with Pass 1 3D module shell! */
+            /* Pass 2 (post-NVG RenderSceneUI):
+             *   - Visible mode 3D modules stay 100% inside Pass 1A/1B/1C/1D (1:1 3D-bound light).
+             *   - IR mode (Night+NVG) 3D modules ALSO emit authentic post-NVG white-hot phosphor
+             *     overexposure + tube halo + diffraction starburst anchored 1:1 to their 3D LED die
+             *     (`sf.lightWorldPos`) with smooth 3D facing attenuation (`faceVis`), just like real NVGs!
+             *   - Light-Only (SHELL_NONE) & built-in strobes emit via Pass 2 as before. */
             const ResolvedPhysicalModule* phys = &mount.phys[c];
             bool skipIrShell = (c == CH_IR && mount.hasBuiltInStrobe && g_optAutoSkipBuiltIn && !phys->skinHasShell);
+            bool hasPhysical3DShell = (!skipIrShell && phys->shellModel > SHELL_NONE && phys->shellModel < SHELL_COUNT);
+            if (hasPhysical3DShell && isVisMode) continue;
+
             ShellWorldFrame sf;
             compute_shell_frame(&mount, c, &sf);
-            Vec3 wp      = (!skipIrShell && phys->shellModel > SHELL_NONE && phys->shellModel < SHELL_COUNT)
-                               ? sf.lightWorldPos
-                               : vec3_add(mount.worldPos[c], vec3_scale(sf.axisY, 0.004f));
+            Vec3 wp = hasPhysical3DShell
+                ? vec3_add(sf.lightWorldPos, vec3_scale(sf.axisY, 0.002f))
+                : vec3_add(mount.worldPos[c], vec3_scale(sf.axisY, 0.004f));
             Vec3 tangDir = sf.axisZ;
             if (is_occluded_by_world(gameClient, entId, g_sceneCamPos, wp)) continue;
 
-            if (strobeCount >= MAX_RENDER_STROBES) break;
+            float effPulse    = pulse;
+            int   shapeOut    = SHAPE_ROUND;
+            float aspectOut   = 1.0f;
+            float rotAngle    = ((float)((entId * 131u + (uint32_t)c * 47u) % 360u) * (PI_F / 180.0f)) * 0.25f +
+                                phys->shapeAngleDeg * (PI_F / 180.0f);
 
-            float rotAngle = 0.0f;
-            if (phys->shape == SHAPE_ROUND) {
-                rotAngle = ((float)((entId * 131u + (uint32_t)c * 47u) % 360u) * (PI_F / 180.0f)) * 0.25f +
-                           phys->shapeAngleDeg * (PI_F / 180.0f);
-            } else {
-                float tx = vec3_dot(tangDir, camRight);
-                float ty = vec3_dot(tangDir, camUp);
-                float baseAng = (tx * tx + ty * ty > 1e-5f) ? atan2f(ty, tx) : 0.0f;
-                rotAngle = baseAng + phys->shapeAngleDeg * (PI_F / 180.0f);
+            if (hasPhysical3DShell) {
+                /* 3D module in IR mode: attenuate cleanly when module faces away behind helmet dome */
+                Vec3 toCam = vec3_sub(g_sceneCamPos, wp);
+                float dist = vec3_len(toCam);
+                float ndv  = (dist > 1e-4f) ? vec3_dot(sf.axisY, vec3_scale(toCam, 1.0f / dist)) : 1.0f;
+                float faceVis = (phys->shellModel == SHELL_VLITE)
+                    ? clampf((ndv + 0.10f) / 0.35f, 0.0f, 1.0f)
+                    : clampf((ndv + 0.35f) / 0.45f, 0.0f, 1.0f);
+                if (faceVis <= 0.01f) continue;
+
+                /* Subtle real-world NVG tube scintillation / IR flash shimmer */
+                float shimmer = 0.94f + 0.06f * sinf((float)(timeSec * 47.0 + (double)(entId & 31u) * 1.37)) *
+                                                cosf((float)(timeSec * 71.0 + (double)c * 2.19));
+                effPulse = pulse * faceVis * shimmer;
+
+                if (phys->shellModel == SHELL_VLITE) {
+                    /* Align IR V-Lite NVG bloom strictly to its 3D bar screen projection */
+                    float px   = vec3_dot(sf.axisZ, camRight);
+                    float py   = vec3_dot(sf.axisZ, camUp);
+                    float pLen = sqrtf(px * px + py * py);
+                    rotAngle   = (pLen > 1e-4f) ? atan2f(py, px) : 0.0f;
+                    shapeOut   = SHAPE_VLITE_BAR;
+                    aspectOut  = 1.0f + (clampf(phys->shapeAspect, 1.2f, 3.0f) - 1.0f) * clampf(pLen, 0.0f, 1.0f);
+                }
             }
+
+            if (strobeCount >= MAX_RENDER_STROBES) break;
 
             strobes[strobeCount].worldPos     = wp;
             strobes[strobeCount].worldTangent = tangDir;
             strobes[strobeCount].lp           = lp;
             strobes[strobeCount].entityId     = entId;
             strobes[strobeCount].chIdx        = c;
-            strobes[strobeCount].shape        = phys->shape;
-            strobes[strobeCount].shapeAspect  = phys->shapeAspect;
-            strobes[strobeCount].pulse        = pulse;
+            strobes[strobeCount].shape        = shapeOut;
+            strobes[strobeCount].shapeAspect  = aspectOut;
+            strobes[strobeCount].pulse        = effPulse;
             strobes[strobeCount].rotAngle     = rotAngle;
             strobes[strobeCount].isVisible    = isVisMode;
             ++strobeCount;
@@ -4294,15 +4415,13 @@ static void render_helmet_shells(const uint8_t* renderer) {
                 isVisMode = (env != STROBE_ENV_NIGHT_NVG);
                 if (!isDead && missionMaster && lp.enabled &&
                     !(env == STROBE_ENV_NIGHT_NVG && g_optRequireNvgEqp && !anyFriendlyHasNvg)) {
-                    pulse = evaluate_light_profile_intensity(&lp, c, timeSec, entId, teamCol) *
-                            clampf(lp.masterBrightPct * 0.01f, 0.1f, 2.5f);
+                    pulse = evaluate_light_profile_intensity(&lp, c, timeSec, entId, teamCol);
                 }
             } else {
                 copy_channel_to_light_profile(cfg, &lp);
                 isVisMode = (cfg->condMode != COND_NIGHT_NVG);
                 if (!isDead && missionMaster && is_channel_cond_met(cfg->condMode, nightMission, nvgRenderOn, anyFriendlyHasNvg)) {
-                    pulse = evaluate_light_profile_intensity(&lp, c, timeSec, entId, teamCol) *
-                            clampf(lp.masterBrightPct * 0.01f, 0.1f, 2.5f);
+                    pulse = evaluate_light_profile_intensity(&lp, c, timeSec, entId, teamCol);
                 }
             }
 
@@ -4457,6 +4576,14 @@ static void render_helmet_shells(const uint8_t* renderer) {
                        nightFactor,
                        s->isVisible ? 1.0f : 0.0f,
                        (float)m);
+        if (g_gl.uShellLightMetrics >= 0) {
+            float master = clampf(c->masterBrightPct * 0.01f, 0.0f, 3.0f);
+            g_gl.Uniform4f(g_gl.uShellLightMetrics,
+                           c->coreIntensityPct * 0.01f * master,
+                           c->glowIntensityPct * 0.01f * master,
+                           0.0f,
+                           c->coreSize);
+        }
 
         glDrawArrays(GL_TRIANGLES, 0, g_gl.shellOpaqueCount[m]);
     }
@@ -4505,8 +4632,147 @@ static void render_helmet_shells(const uint8_t* renderer) {
                        nightFactor,
                        s->isVisible ? 1.0f : 0.0f,
                        (float)m);
+        if (g_gl.uShellLightMetrics >= 0) {
+            float master = clampf(c->masterBrightPct * 0.01f, 0.0f, 3.0f);
+            g_gl.Uniform4f(g_gl.uShellLightMetrics,
+                           c->coreIntensityPct * 0.01f * master,
+                           c->glowIntensityPct * 0.01f * master,
+                           0.0f,
+                           c->coreSize);
+        }
 
         glDrawArrays(GL_TRIANGLES, g_gl.shellTransStart[m], g_gl.shellTransCount[m]);
+    }
+
+    /* Pass 1C: 1:1 3D-Conforming Volumetric Bloom Shells (additive, hardware depth-tested!)
+     * Expands ONLY the module's real 3D light-emitting surfaces (SMAT_TRANSLUCENT) along
+     * their outward 3D normals so glow wraps tightly around curved V-Lites and optical domes
+     * with ZERO angle detachment and full helmet/wall Z-buffer occlusion! */
+    static const float k_bloomExpandBase[3] = { 0.0022f, 0.0075f, 0.0175f };
+    static const float k_bloomLayerW[3]     = { 0.58f,   0.28f,   0.13f   };
+    g_gl.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+    g_gl.BlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    glFrontFace(GL_CCW);
+
+    boundModel = -1;
+    for (int i = 0; i < shellCount; ++i) {
+        const ResolvedShell*          s = &shells[i];
+        const StrobeLightProfile*     c = &s->lp;
+        const ResolvedPhysicalModule* p = &s->phys;
+        int m = p->shellModel;
+        if (m <= SHELL_NONE || m >= SHELL_COUNT || g_gl.shellTransCount[m] <= 0) continue;
+        if (s->pulse <= 0.002f || c->glowIntensityPct <= 0.5f || c->masterBrightPct <= 0.5f) continue;
+
+        if (m != boundModel) {
+            g_gl.BindVertexArray(g_gl.shellVao[m]);
+            boundModel = m;
+        }
+
+        float dist      = vec3_len(vec3_sub(s->frame.lightWorldPos, g_sceneCamPos));
+        float distBoost = clampf(dist / 9.0f, 1.0f, 2.5f);
+        float glowScale = clampf(c->glowSize, 0.20f, 2.50f) * distBoost;
+        float master    = clampf(c->masterBrightPct * 0.01f, 0.0f, 3.0f);
+        float coreMag   = c->coreIntensityPct * 0.01f * master;
+        float glowMag   = c->glowIntensityPct * 0.01f * master;
+
+        g_gl.Uniform3f(g_gl.uShellOrigin, s->frame.origin.x, s->frame.origin.y, s->frame.origin.z);
+        g_gl.Uniform3f(g_gl.uShellAxisX,  s->frame.axisX.x,  s->frame.axisX.y,  s->frame.axisX.z);
+        g_gl.Uniform3f(g_gl.uShellAxisY,  s->frame.axisY.x,  s->frame.axisY.y,  s->frame.axisY.z);
+        g_gl.Uniform3f(g_gl.uShellAxisZ,  s->frame.axisZ.x,  s->frame.axisZ.y,  s->frame.axisZ.z);
+        g_gl.Uniform1f(g_gl.uShellScale,  s->frame.effectiveScale);
+        g_gl.Uniform3f(g_gl.uShellLightCol,
+                       (float)c->colorR / 255.0f,
+                       (float)c->colorG / 255.0f,
+                       (float)c->colorB / 255.0f);
+        g_gl.Uniform4f(g_gl.uShellParams,
+                       s->pulse,
+                       nightFactor,
+                       s->isVisible ? 1.0f : 0.0f,
+                       (float)m);
+
+        for (int ly = 0; ly < 3; ++ly) {
+            if (g_gl.uShellSceneFlags >= 0) {
+                g_gl.Uniform4f(g_gl.uShellSceneFlags, hasSceneUbo, hasShadowMap, 2.0f,
+                               k_bloomExpandBase[ly] * glowScale);
+            }
+            if (g_gl.uShellLightMetrics >= 0) {
+                g_gl.Uniform4f(g_gl.uShellLightMetrics, coreMag, glowMag, k_bloomLayerW[ly], c->coreSize);
+            }
+            glDrawArrays(GL_TRIANGLES, g_gl.shellTransStart[m], g_gl.shellTransCount[m]);
+        }
+    }
+
+    /* Pass 1D: Depth-Tested Optical Starburst Flare (Flare-Only, ZERO 2D core/bar!)
+     * Keeps realistic NVG diffraction spikes strictly locked to visible 3D LED dies
+     * and smoothly occluded whenever the helmet dome faces away from the camera! */
+    if (g_gl.ready && g_gl.prog && g_gl.vao) {
+        Vec3 camRight = vec3_norm((Vec3){ g_sceneView.m[0], g_sceneView.m[1], g_sceneView.m[2] });
+        Vec3 camUp    = vec3_norm((Vec3){ g_sceneView.m[4], g_sceneView.m[5], g_sceneView.m[6] });
+        bool flareBound = false;
+
+        for (int i = 0; i < shellCount; ++i) {
+            const ResolvedShell*      s = &shells[i];
+            const StrobeLightProfile* c = &s->lp;
+            /* IR mode (!s->isVisible) renders its full post-NVG white-hot bloom + starburst flare in Pass 2;
+             * Visible mode keeps depth-tested Pass 1D starburst flare inside RenderSceneSolid! */
+            if (!s->isVisible) continue;
+            if (s->pulse <= 0.002f || c->flareIntensityPct <= 1.0f || c->masterBrightPct <= 0.5f) continue;
+
+            Vec3 toCam = vec3_sub(g_sceneCamPos, s->frame.lightWorldPos);
+            float dist = vec3_len(toCam);
+            if (dist < 1e-4f) continue;
+            Vec3 viewDir = vec3_scale(toCam, 1.0f / dist);
+            float ndv = vec3_dot(s->frame.axisY, viewDir);
+            float faceVis = clampf((ndv + 0.12f) / 0.42f, 0.0f, 1.0f);
+            if (faceVis <= 0.01f) continue;
+
+            if (!flareBound) {
+                glDisable(GL_CULL_FACE);
+                glEnable(GL_DEPTH_TEST);
+                glDepthMask(GL_FALSE);
+                g_gl.UseProgram(g_gl.prog);
+                g_gl.BindVertexArray(g_gl.vao);
+                g_gl.UniformMatrix4fv(g_gl.uView, 1, GL_FALSE, g_sceneView.m);
+                g_gl.UniformMatrix4fv(g_gl.uProj, 1, GL_FALSE, g_sceneProj.m);
+                g_gl.Uniform3f(g_gl.uCamRight, camRight.x, camRight.y, camRight.z);
+                g_gl.Uniform3f(g_gl.uCamUp,    camUp.x,    camUp.y,    camUp.z);
+                flareBound = true;
+            }
+
+            /* Anchor flare 3mm above the 3D LED die along outward normal so Z-buffer clips cleanly */
+            Vec3 fp = vec3_add(s->frame.lightWorldPos, vec3_scale(s->frame.axisY, 0.003f));
+            float baseHalf = 0.24f * clampf(c->glowSize, 0.25f, 2.5f);
+            float minZoomH = dist * 0.0105f * clampf(c->glowSize, 0.25f, 2.5f);
+            float halfSize = (minZoomH > baseHalf) ? minZoomH : baseHalf;
+
+            /* Linear color space inside RenderSceneSolid post! */
+            float lr = powf(clampf((float)c->colorR / 255.0f, 0.0f, 1.0f), 2.2f);
+            float lg = powf(clampf((float)c->colorG / 255.0f, 0.0f, 1.0f), 2.2f);
+            float lb = powf(clampf((float)c->colorB / 255.0f, 0.0f, 1.0f), 2.2f);
+
+            g_gl.Uniform3f(g_gl.uWorldPos, fp.x, fp.y, fp.z);
+            g_gl.Uniform1f(g_gl.uHalfSize, halfSize);
+            g_gl.Uniform3f(g_gl.uColor, lr, lg, lb);
+            g_gl.Uniform4f(g_gl.uParams0,
+                           s->pulse,
+                           0.0f, /* NO detached 2D core */
+                           0.0f, /* NO detached 2D glow */
+                           c->flareIntensityPct * 0.01f * faceVis);
+            g_gl.Uniform4f(g_gl.uParams1,
+                           0.08f,
+                           c->masterBrightPct * 0.01f,
+                           0.0f,
+                           (float)SHAPE_ROUND);
+            g_gl.Uniform4f(g_gl.uParams2,
+                           1.0f,
+                           s->isVisible ? 1.0f : 0.0f,
+                           0.0f, 0.0f);
+
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+        }
     }
 
     /* Restore OpenGL state */
