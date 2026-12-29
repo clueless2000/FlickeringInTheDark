@@ -34,5 +34,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Compilation failed with exit code $LASTEXITCODE"
 }
 
+Get-ChildItem -Path $outDir -Include *.pdb,*.lib -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
 $size = (Get-Item $outDll).Length
 Write-Output "Built: $outDll ($size bytes)"

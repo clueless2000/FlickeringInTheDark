@@ -43,9 +43,10 @@
 #include <string.h>
 
 #include "dk2ml/dk2ml.h"
+#include "helmet_modules_3d.h"
 
 #define MOD_NAME         "Flickering in the Dark"
-#define MOD_VERSION      "1.0"
+#define MOD_VERSION      "1.1"
 #define MOD_AUTHOR       "Local"
 #define MOD_GAME_VERSION 116u
 
@@ -96,14 +97,16 @@ enum {
     COND_NIGHT_NVG  = 1, /* True IR: Night map + NVG active */
     COND_DAY_ONLY   = 2, /* Day maps only */
     COND_NIGHT_ONLY = 3, /* Night maps (with or without NVG) */
-    COND_COUNT      = 4
+    COND_SHELL_ONLY = 4, /* Light permanently OFF — physical 3D module shell only */
+    COND_COUNT      = 5
 };
 
 static const char* const k_condNames[COND_COUNT] = {
     "Always (Day & Night)",
     "NVG / Night Only (True IR)",
     "Day Maps Only",
-    "Night Maps Only"
+    "Night Maps Only",
+    "Shell Only (Light Off)"
 };
 
 /* Visible per-helmet slot count policy */
@@ -225,8 +228,18 @@ static const char* const k_syncModeNames[SYNC_MODE_COUNT] = {
 #ifndef GL_DRAW_FRAMEBUFFER_BINDING
 #define GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
 #endif
+#ifndef GL_ARRAY_BUFFER
+#define GL_ARRAY_BUFFER             0x8892
+#endif
+#ifndef GL_ARRAY_BUFFER_BINDING
+#define GL_ARRAY_BUFFER_BINDING     0x8894
+#endif
+#ifndef GL_STATIC_DRAW
+#define GL_STATIC_DRAW              0x88E4
+#endif
 
 typedef char GLchar;
+typedef ptrdiff_t GLsizeiptr;
 
 typedef GLuint (APIENTRY *PFN_glCreateShader)(GLenum);
 typedef void   (APIENTRY *PFN_glShaderSource)(GLuint, GLsizei, const GLchar* const*, const GLint*);
@@ -235,6 +248,7 @@ typedef void   (APIENTRY *PFN_glGetShaderiv)(GLuint, GLenum, GLint*);
 typedef void   (APIENTRY *PFN_glDeleteShader)(GLuint);
 typedef GLuint (APIENTRY *PFN_glCreateProgram)(void);
 typedef void   (APIENTRY *PFN_glAttachShader)(GLuint, GLuint);
+typedef void   (APIENTRY *PFN_glBindAttribLocation)(GLuint, GLuint, const GLchar*);
 typedef void   (APIENTRY *PFN_glLinkProgram)(GLuint);
 typedef void   (APIENTRY *PFN_glGetProgramiv)(GLuint, GLenum, GLint*);
 typedef void   (APIENTRY *PFN_glDeleteProgram)(GLuint);
@@ -246,35 +260,47 @@ typedef void   (APIENTRY *PFN_glUniform4f)(GLint, GLfloat, GLfloat, GLfloat, GLf
 typedef void   (APIENTRY *PFN_glUniformMatrix4fv)(GLint, GLsizei, GLboolean, const GLfloat*);
 typedef void   (APIENTRY *PFN_glGenVertexArrays)(GLsizei, GLuint*);
 typedef void   (APIENTRY *PFN_glBindVertexArray)(GLuint);
+typedef void   (APIENTRY *PFN_glGenBuffers)(GLsizei, GLuint*);
+typedef void   (APIENTRY *PFN_glBindBuffer)(GLenum, GLuint);
+typedef void   (APIENTRY *PFN_glBufferData)(GLenum, GLsizeiptr, const void*, GLenum);
+typedef void   (APIENTRY *PFN_glEnableVertexAttribArray)(GLuint);
+typedef void   (APIENTRY *PFN_glVertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*);
 typedef void   (APIENTRY *PFN_glBlendFuncSeparate)(GLenum, GLenum, GLenum, GLenum);
 typedef void   (APIENTRY *PFN_glBlendEquationSeparate)(GLenum, GLenum);
 typedef void   (APIENTRY *PFN_glBindFramebuffer)(GLenum, GLuint);
 
 typedef struct GLProcs {
-    bool                        tried;
-    bool                        ready;
-    PFN_glCreateShader          CreateShader;
-    PFN_glShaderSource          ShaderSource;
-    PFN_glCompileShader         CompileShader;
-    PFN_glGetShaderiv           GetShaderiv;
-    PFN_glDeleteShader          DeleteShader;
-    PFN_glCreateProgram         CreateProgram;
-    PFN_glAttachShader          AttachShader;
-    PFN_glLinkProgram           LinkProgram;
-    PFN_glGetProgramiv          GetProgramiv;
-    PFN_glDeleteProgram         DeleteProgram;
-    PFN_glUseProgram            UseProgram;
-    PFN_glGetUniformLocation    GetUniformLocation;
-    PFN_glUniform1f             Uniform1f;
-    PFN_glUniform3f             Uniform3f;
-    PFN_glUniform4f             Uniform4f;
-    PFN_glUniformMatrix4fv      UniformMatrix4fv;
-    PFN_glGenVertexArrays       GenVertexArrays;
-    PFN_glBindVertexArray       BindVertexArray;
-    PFN_glBlendFuncSeparate     BlendFuncSeparate;
-    PFN_glBlendEquationSeparate BlendEquationSeparate;
-    PFN_glBindFramebuffer       BindFramebuffer;
+    bool                          tried;
+    bool                          ready;
+    PFN_glCreateShader            CreateShader;
+    PFN_glShaderSource            ShaderSource;
+    PFN_glCompileShader           CompileShader;
+    PFN_glGetShaderiv             GetShaderiv;
+    PFN_glDeleteShader            DeleteShader;
+    PFN_glCreateProgram           CreateProgram;
+    PFN_glAttachShader            AttachShader;
+    PFN_glBindAttribLocation      BindAttribLocation;
+    PFN_glLinkProgram             LinkProgram;
+    PFN_glGetProgramiv            GetProgramiv;
+    PFN_glDeleteProgram           DeleteProgram;
+    PFN_glUseProgram              UseProgram;
+    PFN_glGetUniformLocation      GetUniformLocation;
+    PFN_glUniform1f               Uniform1f;
+    PFN_glUniform3f               Uniform3f;
+    PFN_glUniform4f               Uniform4f;
+    PFN_glUniformMatrix4fv        UniformMatrix4fv;
+    PFN_glGenVertexArrays         GenVertexArrays;
+    PFN_glBindVertexArray         BindVertexArray;
+    PFN_glGenBuffers              GenBuffers;
+    PFN_glBindBuffer              BindBuffer;
+    PFN_glBufferData              BufferData;
+    PFN_glEnableVertexAttribArray EnableVertexAttribArray;
+    PFN_glVertexAttribPointer     VertexAttribPointer;
+    PFN_glBlendFuncSeparate       BlendFuncSeparate;
+    PFN_glBlendEquationSeparate   BlendEquationSeparate;
+    PFN_glBindFramebuffer         BindFramebuffer;
 
+    /* Pass 2: Additive SDF internal light & bloom */
     GLuint prog;
     GLuint vao;
     GLint  uView;
@@ -287,6 +313,24 @@ typedef struct GLProcs {
     GLint  uParams0; /* x=pulse, y=coreIntensity, z=glowIntensity, w=flareIntensity */
     GLint  uParams1; /* x=coreRadiusNorm, y=masterBrightness, z=rotAngle, w=shapeId */
     GLint  uParams2; /* x=shapeAspect, y=isVisible, z=0, w=0 */
+
+    /* Pass 1: Depth-tested 1:1 3D physical module shells */
+    bool    shellReady;
+    GLuint  shellProg;
+    GLint   uShellView;
+    GLint   uShellProj;
+    GLint   uShellOrigin;
+    GLint   uShellAxisX;
+    GLint   uShellAxisY;
+    GLint   uShellAxisZ;
+    GLint   uShellScale;
+    GLint   uShellCamPos;
+    GLint   uShellBodyCol;
+    GLint   uShellLightCol;
+    GLint   uShellParams;
+    GLuint  shellVao[SHELL_COUNT];
+    GLuint  shellVbo[SHELL_COUNT];
+    GLsizei shellVertCount[SHELL_COUNT];
 } GLProcs;
 
 static GLProcs g_gl = {0};
@@ -325,6 +369,15 @@ typedef struct StrobeChannel {
     float coreSize;         /* 0.30 .. 3.00 */
     float glowSize;         /* 0.30 .. 3.00 */
     float masterBrightPct;  /* 10 .. 250 */
+    /* Physical 3D Module Shell settings */
+    int   shellModel;       /* SHELL_* (0=None, 1=V-Lite, 2=HEL-STAR 6, 3=MS-2000) */
+    float shellScale;       /* 0.50 .. 2.00 (1.00 = 1:1 real-life mm scale) */
+    float shellYawDeg;      /* -180 .. +180 rotation around helmet surface normal */
+    float shellPitchDeg;    /* -90 .. +90 tilt forward/back */
+    float shellRollDeg;     /* -90 .. +90 bank left/right */
+    int   shellColorR;      /* Housing / Velcro frame RGB (0..255) */
+    int   shellColorG;
+    int   shellColorB;
 } StrobeChannel;
 
 static StrobeChannel       g_ch[CH_COUNT];
@@ -339,6 +392,7 @@ static bool g_optDisableOnDead   = true;  /* Turn off on downed/dead operators *
 static bool g_optHideInFow       = true;  /* Hide in Fog of War */
 static bool g_optOccludeWalls    = false; /* 3D raycast camera -> strobe occlusion */
 static bool g_optVisStartOn      = false; /* Visible strobes default OFF at mission start (press O to toggle) */
+static bool g_optAutoSkipBuiltIn = true;  /* Skip duplicate 3D IR shell if .khm helmet already has a built-in strobe */
 static int  g_optVisSlotPolicy   = VIS_POLICY_AUTO; /* 0=Auto KHM, 1=Force 1, 2=Force 2 */
 
 /* Dedicated Keybinds (VK codes; 0 = unbound) */
@@ -371,10 +425,11 @@ static int         g_unitProfileCount = 0;
  * ========================================================================= */
 
 typedef enum KhmClass {
-    KHM_UNKNOWN       = 0,
-    KHM_HELMET_SHELL  = 1,
-    KHM_SOFT_HEADGEAR = 2,
-    KHM_ACCESSORY     = 3
+    KHM_UNKNOWN         = 0,
+    KHM_HELMET_SHELL    = 1,
+    KHM_SOFT_HEADGEAR   = 2,
+    KHM_ACCESSORY       = 3,
+    KHM_SEPARATE_STROBE = 4 /* Standalone head-attached strobe mesh (e.g. manta_strobe_*.khm, usf_helmet_strobe.khm) */
 } KhmClass;
 
 typedef struct KhmCacheEntry {
@@ -383,10 +438,16 @@ typedef struct KhmCacheEntry {
     uint32_t hash;
     KhmClass kind;
     bool     hasHelper;
-    bool     isCoverLayer;    /* true for BV scrim / tape / cover / _acc overlays */
+    bool     isCoverLayer;    /* true for BV scrim / tape / cover overlays */
+    bool     includeInComposite; /* true for helmet shells, covers, strobes & solid helmet-mounted gear */
+    bool     hasBuiltInStrobe;/* true if .khm crown already has a >=12mm baked-in 3D strobe */
+    float    domeRadius;      /* measured smooth ballistic shell radius in meters (default 0.115m) */
     Vec3     irAnchorLocal;   /* top-rear IR strobe anchor in Bip001 Head space (m) */
+    Vec3     irTangentLocal;  /* longitudinal front->back surface tangent at crown IR anchor */
+    Vec3     irNormalLocal;   /* outward surface normal at crown IR anchor */
     Vec3     visAnchorLocal[2]; /* V-Lite #1 and #2 surface-hugging anchors (m) */
     Vec3     visTangentLocal[2];/* local tangent vectors along helmet rear flank */
+    Vec3     visNormalLocal[2]; /* outward surface normal at rear flank anchors */
     int      autoVisCount;    /* 1 or 2 automatically determined from .khm rear flanks */
     bool     flankObsR;       /* -Y flank occupied by side rail accessory */
     bool     flankObsL;       /* +Y flank occupied by side rail accessory */
@@ -396,6 +457,28 @@ typedef struct KhmCacheEntry {
 
 static KhmCacheEntry g_khmCache[MAX_KHM_CACHE];
 static int           g_khmCacheCount = 0;
+
+/* Cache of solved composite helmet loadouts (base shell + attached covers/scrim/flashlights/packs) */
+#define MAX_COMP_HELMET_CACHE 128
+#define MAX_COMP_MESH_PARTS   8
+
+typedef struct CompositeHelmetCacheEntry {
+    uint32_t compHash;
+    uint32_t baseHash;
+    int      partCount;
+    bool     hasBuiltInStrobe;
+    float    domeRadius;
+    Vec3     irAnchorLocal;
+    Vec3     irTangentLocal;
+    Vec3     irNormalLocal;
+    Vec3     visAnchorLocal[2];
+    Vec3     visTangentLocal[2];
+    Vec3     visNormalLocal[2];
+    int      autoVisCount;
+} CompositeHelmetCacheEntry;
+
+static CompositeHelmetCacheEntry g_compCache[MAX_COMP_HELMET_CACHE];
+static int                       g_compCacheCount = 0;
 
 /* Telemetry for currently selected operator (shown in Live Editor Window) */
 typedef struct SelectedTelemetry {
@@ -407,6 +490,8 @@ typedef struct SelectedTelemetry {
     bool     hasHelmet;
     bool     usedFallbackBone;
     bool     hasCoverOverlay;
+    bool     hasBuiltInStrobe;
+    float    domeRadiusMm;
     int      autoVisCount;
     bool     hasModelOverride[CH_COUNT];
     char     helmetBaseName[96];
@@ -526,6 +611,8 @@ static int32_t  g_offObjBaseName     = -1;
 static int32_t  g_offObjBaseMatG     = -1;
 static int32_t  g_offMeshNumVerts    = -1;
 static int32_t  g_offMeshVerts       = -1;
+static int32_t  g_offMeshNumIndices  = -1;
+static int32_t  g_offMeshIndices     = -1;
 static int32_t  g_offMeshMin         = -1;
 static int32_t  g_offMeshMax         = -1;
 static int32_t  g_offMeshVolume      = -1;
@@ -609,6 +696,25 @@ static Vec3 vec3_norm(Vec3 v) {
     }
     Vec3 z = { 0.0f, 1.0f, 0.0f };
     return z;
+}
+
+static Vec3 vec3_add(Vec3 a, Vec3 b) {
+    Vec3 r = { a.x + b.x, a.y + b.y, a.z + b.z };
+    return r;
+}
+
+static Vec3 vec3_scale(Vec3 v, float s) {
+    Vec3 r = { v.x * s, v.y * s, v.z * s };
+    return r;
+}
+
+static Vec3 vec3_cross(Vec3 a, Vec3 b) {
+    Vec3 r = {
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x
+    };
+    return r;
 }
 
 static Vec3 mat3x4_mul_point(const Mat3x4* m, Vec3 p) {
@@ -708,6 +814,17 @@ static void vk_to_name(int vk, char* buf, size_t sz) {
  * Default Channel Profiles
  * ========================================================================= */
 
+static float get_default_shell_scale(int shellModel) {
+    /* Effective scale is multiplied by per-helmet dome ratio (domeR / 0.125m, ~0.87-0.96 on vanilla).
+     * 0.96/0.94/0.90 here delivers true real-life proportions across both compact vanilla & larger modded shells. */
+    switch (shellModel) {
+        case SHELL_HELSTAR6: return 0.96f;
+        case SHELL_VLITE:    return 0.94f;
+        case SHELL_MS2000:   return 0.90f;
+        default:             return 1.00f;
+    }
+}
+
 static void init_channel_defaults(int ch) {
     StrobeChannel* c = &g_ch[ch];
     memset(c, 0, sizeof(*c));
@@ -733,6 +850,14 @@ static void init_channel_defaults(int ch) {
         c->coreSize          = 0.72f;
         c->glowSize          = 0.78f;
         c->masterBrightPct   = 95.0f;
+        c->shellModel        = SHELL_HELSTAR6;
+        c->shellScale        = get_default_shell_scale(SHELL_HELSTAR6);
+        c->shellYawDeg       = 0.0f;
+        c->shellPitchDeg     = 0.0f;
+        c->shellRollDeg      = 0.0f;
+        c->shellColorR       = 132;
+        c->shellColorG       = 118;
+        c->shellColorB       = 96;
     } else if (ch == CH_VIS1) {
         /* Visible #1: Rear-side V-Lite Tactical Green (Day & Night, Steady default) */
         c->enabled           = true;
@@ -753,6 +878,14 @@ static void init_channel_defaults(int ch) {
         c->coreSize          = 0.64f;
         c->glowSize          = 0.62f;
         c->masterBrightPct   = 95.0f;
+        c->shellModel        = SHELL_VLITE;
+        c->shellScale        = get_default_shell_scale(SHELL_VLITE);
+        c->shellYawDeg       = 0.0f;
+        c->shellPitchDeg     = 0.0f;
+        c->shellRollDeg      = 0.0f;
+        c->shellColorR       = 152;
+        c->shellColorG       = 136;
+        c->shellColorB       = 112;
     } else {
         /* Visible #2: Opposite rear-side V-Lite Tactical Blue (auto-mounted on 2-slot helmets) */
         c->enabled           = true;
@@ -773,6 +906,14 @@ static void init_channel_defaults(int ch) {
         c->coreSize          = 0.64f;
         c->glowSize          = 0.62f;
         c->masterBrightPct   = 95.0f;
+        c->shellModel        = SHELL_VLITE;
+        c->shellScale        = get_default_shell_scale(SHELL_VLITE);
+        c->shellYawDeg       = 0.0f;
+        c->shellPitchDeg     = 0.0f;
+        c->shellRollDeg      = 0.0f;
+        c->shellColorR       = 152;
+        c->shellColorG       = 136;
+        c->shellColorB       = 112;
     }
 }
 
@@ -956,6 +1097,14 @@ static void save_channel_struct_ini(const StrobeChannel* c, const wchar_t* sec) 
     write_ini_int(sec, L"core_size_x100",     (int)lroundf(c->coreSize * 100.0f));
     write_ini_int(sec, L"glow_size_x100",     (int)lroundf(c->glowSize * 100.0f));
     write_ini_int(sec, L"master_bright_pct",  (int)lroundf(c->masterBrightPct));
+    write_ini_int(sec, L"shell_model",        c->shellModel);
+    write_ini_int(sec, L"shell_scale_x100",   (int)lroundf(c->shellScale * 100.0f));
+    write_ini_int(sec, L"shell_yaw_x10",      (int)lroundf(c->shellYawDeg * 10.0f));
+    write_ini_int(sec, L"shell_pitch_x10",    (int)lroundf(c->shellPitchDeg * 10.0f));
+    write_ini_int(sec, L"shell_roll_x10",     (int)lroundf(c->shellRollDeg * 10.0f));
+    write_ini_int(sec, L"shell_color_r",      c->shellColorR);
+    write_ini_int(sec, L"shell_color_g",      c->shellColorG);
+    write_ini_int(sec, L"shell_color_b",      c->shellColorB);
 }
 
 static void load_channel_struct_ini(StrobeChannel* c, const wchar_t* sec) {
@@ -981,6 +1130,14 @@ static void load_channel_struct_ini(StrobeChannel* c, const wchar_t* sec) {
     c->coreSize          = clampf((float)(int)GetPrivateProfileIntW(sec, L"core_size_x100", (int)lroundf(c->coreSize * 100.0f), g_iniPath) / 100.0f, 0.30f, 3.00f);
     c->glowSize          = clampf((float)(int)GetPrivateProfileIntW(sec, L"glow_size_x100", (int)lroundf(c->glowSize * 100.0f), g_iniPath) / 100.0f, 0.30f, 3.00f);
     c->masterBrightPct   = clampf((float)(int)GetPrivateProfileIntW(sec, L"master_bright_pct", (int)lroundf(c->masterBrightPct), g_iniPath), 10.0f, 250.0f);
+    c->shellModel        = clampi((int)GetPrivateProfileIntW(sec, L"shell_model", c->shellModel, g_iniPath), 0, SHELL_COUNT - 1);
+    c->shellScale        = clampf((float)(int)GetPrivateProfileIntW(sec, L"shell_scale_x100", (int)lroundf(c->shellScale * 100.0f), g_iniPath) / 100.0f, 0.50f, 2.00f);
+    c->shellYawDeg       = clampf((float)(int)GetPrivateProfileIntW(sec, L"shell_yaw_x10", (int)lroundf(c->shellYawDeg * 10.0f), g_iniPath) / 10.0f, -180.0f, 180.0f);
+    c->shellPitchDeg     = clampf((float)(int)GetPrivateProfileIntW(sec, L"shell_pitch_x10", (int)lroundf(c->shellPitchDeg * 10.0f), g_iniPath) / 10.0f, -90.0f, 90.0f);
+    c->shellRollDeg      = clampf((float)(int)GetPrivateProfileIntW(sec, L"shell_roll_x10", (int)lroundf(c->shellRollDeg * 10.0f), g_iniPath) / 10.0f, -90.0f, 90.0f);
+    c->shellColorR       = clampi((int)GetPrivateProfileIntW(sec, L"shell_color_r", c->shellColorR, g_iniPath), 0, 255);
+    c->shellColorG       = clampi((int)GetPrivateProfileIntW(sec, L"shell_color_g", c->shellColorG, g_iniPath), 0, 255);
+    c->shellColorB       = clampi((int)GetPrivateProfileIntW(sec, L"shell_color_b", c->shellColorB, g_iniPath), 0, 255);
 }
 
 static bool unit_profile_has_any_override(const UnitProfile* up) {
@@ -1069,6 +1226,7 @@ static void save_settings_ini(void) {
     write_ini_int(L"General", L"hide_in_fow",         g_optHideInFow ? 1 : 0);
     write_ini_int(L"General", L"occlude_walls",       g_optOccludeWalls ? 1 : 0);
     write_ini_int(L"General", L"vis_start_on",        g_optVisStartOn ? 1 : 0);
+    write_ini_int(L"General", L"auto_skip_builtin",   g_optAutoSkipBuiltIn ? 1 : 0);
     write_ini_int(L"General", L"vis_slot_policy",     g_optVisSlotPolicy);
     write_ini_int(L"General", L"key_global_toggle",   g_optKeyIrToggle);
     write_ini_int(L"General", L"key_vis_toggle",      g_optKeyVisToggle);
@@ -1099,6 +1257,15 @@ static void save_settings_ini(void) {
     write_ini_int(L"Visuals", L"glow_size_x100",      (int)lroundf(ir->glowSize * 100.0f));
     write_ini_int(L"Visuals", L"master_bright_pct",   (int)lroundf(ir->masterBrightPct));
 
+    write_ini_int(L"Shell",   L"shell_model",         ir->shellModel);
+    write_ini_int(L"Shell",   L"shell_scale_x100",    (int)lroundf(ir->shellScale * 100.0f));
+    write_ini_int(L"Shell",   L"shell_yaw_x10",       (int)lroundf(ir->shellYawDeg * 10.0f));
+    write_ini_int(L"Shell",   L"shell_pitch_x10",     (int)lroundf(ir->shellPitchDeg * 10.0f));
+    write_ini_int(L"Shell",   L"shell_roll_x10",      (int)lroundf(ir->shellRollDeg * 10.0f));
+    write_ini_int(L"Shell",   L"shell_color_r",       ir->shellColorR);
+    write_ini_int(L"Shell",   L"shell_color_g",       ir->shellColorG);
+    write_ini_int(L"Shell",   L"shell_color_b",       ir->shellColorB);
+
     save_channel_struct_ini(&g_ch[CH_VIS1], L"Visible1");
     save_channel_struct_ini(&g_ch[CH_VIS2], L"Visible2");
 
@@ -1127,6 +1294,7 @@ static void load_settings_ini(void) {
     g_optHideInFow        = GetPrivateProfileIntW(L"General", L"hide_in_fow",         1, g_iniPath) != 0;
     g_optOccludeWalls     = GetPrivateProfileIntW(L"General", L"occlude_walls",       0, g_iniPath) != 0;
     g_optVisStartOn       = GetPrivateProfileIntW(L"General", L"vis_start_on",        0, g_iniPath) != 0;
+    g_optAutoSkipBuiltIn  = GetPrivateProfileIntW(L"General", L"auto_skip_builtin",   1, g_iniPath) != 0;
     g_missionVisOn        = g_optVisStartOn;
     g_optVisSlotPolicy    = clampi((int)GetPrivateProfileIntW(L"General", L"vis_slot_policy", VIS_POLICY_AUTO, g_iniPath), 0, VIS_POLICY_COUNT - 1);
 
@@ -1162,6 +1330,15 @@ static void load_settings_ini(void) {
     ir->coreSize          = clampf((float)(int)GetPrivateProfileIntW(L"Visuals", L"core_size_x100",       72, g_iniPath) / 100.0f, 0.30f, 3.00f);
     ir->glowSize          = clampf((float)(int)GetPrivateProfileIntW(L"Visuals", L"glow_size_x100",       78, g_iniPath) / 100.0f, 0.30f, 3.00f);
     ir->masterBrightPct   = clampf((float)(int)GetPrivateProfileIntW(L"Visuals", L"master_bright_pct",    95, g_iniPath), 10.0f, 250.0f);
+
+    ir->shellModel        = clampi((int)GetPrivateProfileIntW(L"Shell", L"shell_model",      ir->shellModel, g_iniPath), 0, SHELL_COUNT - 1);
+    ir->shellScale        = clampf((float)(int)GetPrivateProfileIntW(L"Shell", L"shell_scale_x100", (int)lroundf(ir->shellScale * 100.0f), g_iniPath) / 100.0f, 0.50f, 2.00f);
+    ir->shellYawDeg       = clampf((float)(int)GetPrivateProfileIntW(L"Shell", L"shell_yaw_x10",    (int)lroundf(ir->shellYawDeg * 10.0f), g_iniPath) / 10.0f, -180.0f, 180.0f);
+    ir->shellPitchDeg     = clampf((float)(int)GetPrivateProfileIntW(L"Shell", L"shell_pitch_x10",  (int)lroundf(ir->shellPitchDeg * 10.0f), g_iniPath) / 10.0f, -90.0f, 90.0f);
+    ir->shellRollDeg      = clampf((float)(int)GetPrivateProfileIntW(L"Shell", L"shell_roll_x10",   (int)lroundf(ir->shellRollDeg * 10.0f), g_iniPath) / 10.0f, -90.0f, 90.0f);
+    ir->shellColorR       = clampi((int)GetPrivateProfileIntW(L"Shell", L"shell_color_r",    ir->shellColorR, g_iniPath), 0, 255);
+    ir->shellColorG       = clampi((int)GetPrivateProfileIntW(L"Shell", L"shell_color_g",    ir->shellColorG, g_iniPath), 0, 255);
+    ir->shellColorB       = clampi((int)GetPrivateProfileIntW(L"Shell", L"shell_color_b",    ir->shellColorB, g_iniPath), 0, 255);
 
     load_channel_struct_ini(&g_ch[CH_VIS1], L"Visible1");
     load_channel_struct_ini(&g_ch[CH_VIS2], L"Visible2");
@@ -1215,8 +1392,22 @@ static bool name_is_explicit_accessory(const char* baseName) {
 static bool name_is_cover_overlay(const char* baseName) {
     return str_contains_ci(baseName, "scrim") ||
            str_contains_ci(baseName, "tape")  ||
-           str_contains_ci(baseName, "cover") ||
-           str_contains_ci(baseName, "_acc");
+           str_contains_ci(baseName, "cover");
+}
+
+static bool name_is_composite_excluded(const char* baseName) {
+    static const char* const k_ex[] = {
+        "strap", "chinstrap", "nvg", "g24", "l4g24", "glow", "goggle", "glass",
+        "lens", "eyepro", "sunglass", "gasmask", "mask", "balaclava", "beard",
+        "hair", "gaiter", "face", "headset", "comtac", "peltor", "earpro",
+        "earpiece", "mic", "visor", "shroud", "bcgs", "watch", "scarf",
+        "blindfold", "skullcrusher", "beanie", "cap", "hat", "boonie",
+        "beret", "bandana", "turban", "hijab", "hood", "shemagh", "santa"
+    };
+    for (size_t i = 0; i < sizeof(k_ex) / sizeof(k_ex[0]); ++i) {
+        if (str_contains_ci(baseName, k_ex[i])) return true;
+    }
+    return false;
 }
 
 static bool name_is_soft_headgear(const char* baseName) {
@@ -1252,10 +1443,513 @@ static bool helper_name_is_strobe(const char* hName) {
            str_contains_ci(hName, "beacon");
 }
 
-/* Probe one rear-lateral helmet flank (sign = -1.0f for -Y right-rear, +1.0f for +Y left-rear)
- * to snap a V-Lite cleanly onto the helmet shell surface & detect rail-mounted obstructions. */
+static bool khm_ray_tri_hit(Vec3 orig, Vec3 dir, Vec3 a, Vec3 b, Vec3 c, float* outT, Vec3* outN) {
+    Vec3 e1 = vec3_sub(b, a);
+    Vec3 e2 = vec3_sub(c, a);
+    Vec3 h  = vec3_cross(dir, e2);
+    float det = vec3_dot(e1, h);
+    if (fabsf(det) < 1e-8f) return false;
+    float f = 1.0f / det;
+    Vec3 s = vec3_sub(orig, a);
+    float u = f * vec3_dot(s, h);
+    if (u < -1e-4f || u > 1.0001f) return false;
+    Vec3 q = vec3_cross(s, e1);
+    float v = f * vec3_dot(dir, q);
+    if (v < -1e-4f || u + v > 1.0001f) return false;
+    float t = f * vec3_dot(e2, q);
+    if (t <= 1e-4f) return false;
+    Vec3 n = vec3_norm(vec3_cross(e1, e2));
+    if (vec3_dot(n, dir) < 0.0f) n = vec3_scale(n, -1.0f);
+    *outT = t;
+    *outN = n;
+    return true;
+}
+
+static void sort_floats_small(float* arr, int n) {
+    for (int i = 1; i < n; ++i) {
+        float key = arr[i];
+        int j = i - 1;
+        while (j >= 0 && arr[j] > key) {
+            arr[j + 1] = arr[j];
+            --j;
+        }
+        arr[j + 1] = key;
+    }
+}
+
+typedef struct KhmMeshView {
+    const Vec3*     verts;
+    int32_t         numVerts;
+    const uint16_t* indices;
+    int32_t         numIndices;
+    Vec3            bmin;
+    Vec3            bmax;
+} KhmMeshView;
+
+static bool khm_raycast_outer_multi(const KhmMeshView* meshes, int meshCount,
+                                    Vec3 orig, Vec3 dir, float tMin, float tMax,
+                                    Vec3* outP, Vec3* outN, float* outT) {
+    float bestT = -1.0f;
+    Vec3  bestN = dir;
+    for (int mi = 0; mi < meshCount; ++mi) {
+        const KhmMeshView* m = &meshes[mi];
+        if (!m->verts || !m->indices || m->numVerts <= 0 || m->numIndices < 3) continue;
+        for (int32_t i = 0; i + 2 < m->numIndices; i += 3) {
+            uint16_t i0 = m->indices[i];
+            uint16_t i1 = m->indices[i + 1];
+            uint16_t i2 = m->indices[i + 2];
+            if ((int32_t)i0 >= m->numVerts || (int32_t)i1 >= m->numVerts || (int32_t)i2 >= m->numVerts) continue;
+            float t; Vec3 n;
+            if (khm_ray_tri_hit(orig, dir, m->verts[i0], m->verts[i1], m->verts[i2], &t, &n)) {
+                if (t >= tMin && t <= tMax && t > bestT) {
+                    bestT = t;
+                    bestN = n;
+                }
+            }
+        }
+    }
+    if (bestT < 0.0f) return false;
+    *outP = vec3_add(orig, vec3_scale(dir, bestT));
+    if (outN) *outN = bestN;
+    *outT = bestT;
+    return true;
+}
+
+typedef struct VliteCandidate {
+    bool  valid;
+    Vec3  pos;
+    Vec3  norm;
+    Vec3  tang;
+    float score;
+} VliteCandidate;
+
+static VliteCandidate eval_vlite_candidate(const KhmMeshView* meshes, int meshCount,
+                                           Vec3 C, float domeR, float sgn,
+                                           float elevDeg, float azDeg, float diagDeg,
+                                           float idealElev, float idealAz) {
+    VliteCandidate r;
+    memset(&r, 0, sizeof(r));
+    r.score = 1e9f;
+
+    float el = elevDeg * (PI_F / 180.0f);
+    float az = azDeg   * (PI_F / 180.0f);
+    float ce = cosf(el), se = sinf(el);
+    Vec3 bd = vec3_norm((Vec3){ se, sgn * ce * sinf(az), ce * cosf(az) });
+
+    Vec3 upRef = { 1.0f, 0.0f, 0.0f };
+    Vec3 fwdT = vec3_norm(vec3_cross(upRef, bd));
+    if (fwdT.z > 0.0f) fwdT = vec3_scale(fwdT, -1.0f);
+    Vec3 upT  = vec3_norm(vec3_cross(fwdT, bd));
+    if (upT.x < 0.0f)  upT  = vec3_scale(upT,  -1.0f);
+
+    float da = diagDeg * (PI_F / 180.0f);
+    Vec3 diagT = vec3_norm(vec3_add(vec3_scale(upT, sinf(da)), vec3_scale(fwdT, cosf(da))));
+    Vec3 perpT = vec3_norm(vec3_cross(bd, diagT));
+
+    float sc = 0.94f * clampf(domeR / 0.125f, 0.78f, 1.15f);
+    const float uOff[5] = { -0.044f, -0.022f, 0.0f, 0.022f, 0.044f };
+    Vec3  pL[5];
+    float tL[5];
+    float tMaxRay = domeR * 1.55f;
+
+    for (int k = 0; k < 5; ++k) {
+        Vec3 dir = vec3_norm(vec3_add(bd, vec3_scale(diagT, (uOff[k] * sc) / domeR)));
+        if (!khm_raycast_outer_multi(meshes, meshCount, C, dir, 0.05f, tMaxRay, &pL[k], NULL, &tL[k])) {
+            return r;
+        }
+    }
+
+    Vec3  pU, pD;
+    float tU = 0.0f, tD = 0.0f;
+    if (!khm_raycast_outer_multi(meshes, meshCount, C, vec3_norm(vec3_add(bd, vec3_scale(perpT,  (0.012f * sc) / domeR))), 0.05f, tMaxRay, &pU, NULL, &tU)) return r;
+    if (!khm_raycast_outer_multi(meshes, meshCount, C, vec3_norm(vec3_add(bd, vec3_scale(perpT, -(0.012f * sc) / domeR))), 0.05f, tMaxRay, &pD, NULL, &tD)) return r;
+
+    float allT[7] = { tL[0], tL[1], tL[2], tL[3], tL[4], tU, tD };
+    float maxStep = -1e9f, minStep = 1e9f;
+    for (int k = 0; k < 7; ++k) {
+        float st = allT[k] - domeR;
+        if (st > maxStep) maxStep = st;
+        if (st < minStep) minStep = st;
+    }
+    float maxJump = fabsf(tU - tD);
+    for (int k = 0; k < 4; ++k) {
+        float jp = fabsf(tL[k + 1] - tL[k]);
+        if (jp > maxJump) maxJump = jp;
+    }
+    float maxSpike = fabsf(tL[2] - 0.5f * (tU + tD));
+    for (int k = 1; k <= 3; ++k) {
+        float sp = fabsf(tL[k] - 0.5f * (tL[k - 1] + tL[k + 1]));
+        if (sp > maxSpike) maxSpike = sp;
+    }
+
+    /* Fit surface tangent & normal directly to actual helmet triangles */
+    Vec3 tang = vec3_norm(vec3_add(vec3_scale(vec3_sub(pL[4], pL[0]), 0.65f),
+                                   vec3_scale(vec3_sub(pL[3], pL[1]), 0.35f)));
+    if (vec3_dot(tang, diagT) < 0.0f) tang = vec3_scale(tang, -1.0f);
+    Vec3 perp = vec3_norm(vec3_sub(pU, pD));
+    if (vec3_dot(perp, perpT) < 0.0f) perp = vec3_scale(perp, -1.0f);
+
+    Vec3 smoothN = vec3_norm(vec3_cross(tang, perp));
+    if (vec3_dot(smoothN, bd) < 0.0f) smoothN = vec3_scale(smoothN, -1.0f);
+    if (fabsf(tU - tD) > 0.006f) {
+        smoothN = vec3_norm(vec3_add(vec3_scale(smoothN, 0.45f), vec3_scale(bd, 0.55f)));
+    }
+    tang = vec3_norm(vec3_sub(tang, vec3_scale(smoothN, vec3_dot(tang, smoothN))));
+
+    /* Seat curved V-Lite underside flush against all 5 longitudinal surface stations */
+    float maxDelta = -1e9f, minDelta = 1e9f;
+    for (int k = 0; k < 5; ++k) {
+        float curveY = vlite_curve_y(uOff[k]) * sc;
+        float hSurf  = vec3_dot(vec3_sub(pL[k], pL[2]), smoothN);
+        float d      = hSurf - curveY;
+        if (d > maxDelta) maxDelta = d;
+        if (d < minDelta) minDelta = d;
+    }
+    float lift = clampf(maxDelta - 0.0006f, -0.0020f, 0.0065f);
+    Vec3 origin = vec3_add(pL[2], vec3_scale(smoothN, lift));
+
+    /* Measure residual gap/penetration at all 5 stations after seating */
+    float maxAbsErr = 0.0f;
+    for (int k = 0; k < 5; ++k) {
+        float u      = uOff[k] * sc;
+        float curveY = vlite_curve_y(uOff[k]) * sc;
+        Vec3  vlPt   = vec3_add(origin, vec3_add(vec3_scale(tang, u), vec3_scale(smoothN, curveY)));
+        Vec3  dv     = vec3_sub(vlPt, C);
+        float rVl    = vec3_len(dv);
+        Vec3  hPt;
+        float th     = 0.0f;
+        float gap    = 0.020f;
+        if (khm_raycast_outer_multi(meshes, meshCount, C, vec3_norm(dv), 0.05f, domeR * 1.65f, &hPt, NULL, &th)) {
+            gap = rVl - th;
+        }
+        if (fabsf(gap) > maxAbsErr) maxAbsErr = fabsf(gap);
+    }
+
+    float cost = 0.0f;
+    if (maxStep > 0.012f)   cost += (maxStep - 0.012f) * 3500.0f;
+    if (minStep < -0.014f)  cost += (-0.014f - minStep) * 1500.0f;
+    if (maxJump  > 0.0055f) cost += (maxJump  - 0.0055f) * 3000.0f;
+    if (maxSpike > 0.0030f) cost += (maxSpike - 0.0030f) * 4500.0f;
+    cost += maxAbsErr * 2800.0f;
+    if (maxDelta - minDelta > 0.004f) cost += (maxDelta - minDelta - 0.004f) * 2000.0f;
+    cost += fabsf(elevDeg - idealElev) * 0.45f + fabsf(azDeg - idealAz) * 0.35f;
+
+    r.valid = true;
+    r.pos   = origin;
+    r.norm  = smoothN;
+    r.tang  = tang;
+    r.score = cost;
+    return r;
+}
+
+static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount, bool hasHelper,
+                                       float* outDomeR, bool* outBuiltIn,
+                                       Vec3* outIrPos, Vec3* outIrNorm, Vec3* outIrTang,
+                                       Vec3 outVisPos[2], Vec3 outVisNorm[2], Vec3 outVisTang[2],
+                                       int* outAutoVisCount, bool* outObsR, bool* outObsL) {
+    if (!meshes || meshCount <= 0) return false;
+    const KhmMeshView* base = &meshes[0];
+    if (!base->verts || !base->indices || base->numVerts <= 20 || base->numVerts >= 200000 ||
+        base->numIndices < 30 || base->numIndices >= 600000) {
+        return false;
+    }
+
+    /* 1. Robust dome center & radius from primary helmet shell (immune to crown strobes, rails & earpro) */
+    float latCrownX = -1e9f;
+    for (int32_t vi = 0; vi < base->numVerts; ++vi) {
+        Vec3 v = base->verts[vi];
+        float ay = fabsf(v.y);
+        if (ay >= 0.032f && ay <= 0.068f && v.z >= -0.048f && v.z <= 0.048f) {
+            if (v.x > latCrownX) latCrownX = v.x;
+        }
+    }
+    float estTop = (latCrownX > 0.16f) ? (latCrownX + 0.008f) : base->bmax.x;
+    if (estTop > base->bmax.x) estTop = base->bmax.x;
+
+    float zF = 1e9f, zB = -1e9f, yM = 0.0f;
+    for (int32_t vi = 0; vi < base->numVerts; ++vi) {
+        Vec3 v = base->verts[vi];
+        if (v.x >= estTop - 0.052f && v.x <= estTop - 0.018f) {
+            if (fabsf(v.y) <= 0.035f) {
+                if (v.z < zF && v.z > -0.15f) zF = v.z;
+                if (v.z > zB && v.z <  0.15f) zB = v.z;
+            }
+            if (fabsf(v.z) <= 0.045f) {
+                float ay = fabsf(v.y);
+                if (ay > yM && ay < 0.135f) yM = ay;
+            }
+        }
+    }
+    float cz         = (zF < zB) ? (0.5f * (zF + zB)) : 0.0f;
+    float rFromChord = (yM > 0.060f) ? ((yM * yM + 0.035f * 0.035f) / (2.0f * 0.035f)) : 0.115f;
+    float rEst       = clampf(rFromChord, 0.100f, 0.135f);
+    Vec3  C          = { estTop - rEst, 0.0f, cz };
+
+    Vec3 probeDirs[8] = {
+        vec3_norm((Vec3){ 0.86f, -0.38f, -0.34f }),
+        vec3_norm((Vec3){ 0.86f,  0.38f, -0.34f }),
+        vec3_norm((Vec3){ 0.86f, -0.38f,  0.34f }),
+        vec3_norm((Vec3){ 0.86f,  0.38f,  0.34f }),
+        vec3_norm((Vec3){ 0.78f, -0.62f,  0.00f }),
+        vec3_norm((Vec3){ 0.78f,  0.62f,  0.00f }),
+        vec3_norm((Vec3){ 0.92f, -0.28f,  0.28f }),
+        vec3_norm((Vec3){ 0.92f,  0.28f,  0.28f })
+    };
+    float domeR = rEst;
+    int   rc    = 0;
+    for (int iter = 0; iter < 2; ++iter) {
+        float rads[8];
+        rc = 0;
+        for (int i = 0; i < 8; ++i) {
+            Vec3 hp; float ht;
+            if (khm_raycast_outer_multi(base, 1, C, probeDirs[i], 0.05f, 0.20f, &hp, NULL, &ht)) {
+                rads[rc++] = ht;
+            }
+        }
+        if (rc < 3) return false;
+        sort_floats_small(rads, rc);
+        domeR = clampf(rads[rc / 2], 0.098f, 0.136f);
+
+        if (iter == 0) {
+            Vec3 pL, pR, pF, pB;
+            float tL = 0.0f, tR = 0.0f, tF = 0.0f, tB = 0.0f;
+            bool okL = khm_raycast_outer_multi(base, 1, C, vec3_norm((Vec3){ 0.94f,  0.34f,  0.0f  }), 0.05f, 0.20f, &pL, NULL, &tL);
+            bool okR = khm_raycast_outer_multi(base, 1, C, vec3_norm((Vec3){ 0.94f, -0.34f,  0.0f  }), 0.05f, 0.20f, &pR, NULL, &tR);
+            if (okL && okR) {
+                C.x = (0.5f * (pL.x + pR.x) + domeR * (1.0f - 0.94f)) - domeR;
+            }
+            bool okF = khm_raycast_outer_multi(base, 1, C, vec3_norm((Vec3){ 0.74f,  0.0f,  -0.67f }), 0.05f, 0.20f, &pF, NULL, &tF);
+            bool okB = khm_raycast_outer_multi(base, 1, C, vec3_norm((Vec3){ 0.74f,  0.0f,   0.67f }), 0.05f, 0.20f, &pB, NULL, &tB);
+            if (okF && okB && fabsf(tF - tB) < 0.035f) {
+                C.z = 0.5f * (pF.z + pB.z);
+            }
+        }
+    }
+    *outDomeR = domeR;
+
+    /* 2. Centerline rear-crown arc scan across full composite (detects baked-in & attached crown strobes) */
+    float bumpVals[9]  = {0};
+    Vec3  bumpDir[9];
+    bool  bumpValid[9] = {false};
+    float maxBump      = 0.0f;
+
+    const float latS = sinf(22.0f * (PI_F / 180.0f));
+    const float latC = cosf(22.0f * (PI_F / 180.0f));
+    for (int step = 0; step < 9; ++step) {
+        float rad = ((float)step * 6.0f) * (PI_F / 180.0f);
+        Vec3 dC = { cosf(rad), 0.0f, sinf(rad) };
+        Vec3 dL = vec3_norm((Vec3){ dC.x * latC,  latS, dC.z * latC });
+        Vec3 dR = vec3_norm((Vec3){ dC.x * latC, -latS, dC.z * latC });
+        Vec3 hpC, hpL, hpR;
+        float htC = 0.0f, htL = 0.0f, htR = 0.0f;
+        if (khm_raycast_outer_multi(meshes, meshCount, C, dC, 0.05f, domeR * 1.55f, &hpC, NULL, &htC) &&
+            khm_raycast_outer_multi(meshes, meshCount, C, dL, 0.05f, domeR * 1.45f, &hpL, NULL, &htL) &&
+            khm_raycast_outer_multi(meshes, meshCount, C, dR, 0.05f, domeR * 1.45f, &hpR, NULL, &htR)) {
+            float bump      = htC - 0.5f * (htL + htR);
+            bumpVals[step]  = bump;
+            bumpDir[step]   = dC;
+            bumpValid[step] = true;
+            if (bump > maxBump) maxBump = bump;
+        }
+    }
+
+    bool solvedIr = false;
+    if (!hasHelper && maxBump >= 0.012f) {
+        *outBuiltIn  = true;
+        float thresh = (maxBump * 0.72f > 0.010f) ? (maxBump * 0.72f) : 0.010f;
+        Vec3  sumD   = {0, 0, 0};
+        float wSum   = 0.0f;
+        for (int step = 0; step < 9; ++step) {
+            if (bumpValid[step] && bumpVals[step] >= thresh) {
+                float w = bumpVals[step];
+                sumD    = vec3_add(sumD, vec3_scale(bumpDir[step], w));
+                wSum   += w;
+            }
+        }
+        Vec3 ctrDir = (wSum > 1e-5f) ? vec3_norm(sumD) : (Vec3){ 0.945f, 0.0f, 0.327f };
+        Vec3 hpB; float htB = 0.0f;
+        if (khm_raycast_outer_multi(meshes, meshCount, C, ctrDir, 0.05f, domeR * 1.58f, &hpB, NULL, &htB)) {
+            hpB.y      = 0.0f;
+            *outIrPos  = vec3_add(hpB, vec3_scale(ctrDir, 0.0025f));
+            *outIrNorm = ctrDir;
+            *outIrTang = vec3_norm((Vec3){ -ctrDir.z, 0.0f, ctrDir.x });
+            solvedIr   = true;
+        }
+    } else if (!hasHelper) {
+        *outBuiltIn = false;
+        Vec3 irBaseDir = vec3_norm((Vec3){ 0.945f, 0.0f, 0.327f });
+        Vec3 dFront    = vec3_norm(vec3_add(irBaseDir, (Vec3){ 0.0f, 0.0f, -0.024f / domeR }));
+        Vec3 dBack     = vec3_norm(vec3_add(irBaseDir, (Vec3){ 0.0f, 0.0f,  0.024f / domeR }));
+        Vec3 hp0, hpF, hpB;
+        float ht0 = 0.0f, htF = 0.0f, htB = 0.0f;
+        bool ok0 = khm_raycast_outer_multi(meshes, meshCount, C, irBaseDir, 0.05f, domeR * 1.45f, &hp0, NULL, &ht0);
+        bool okF = khm_raycast_outer_multi(meshes, meshCount, C, dFront,    0.05f, domeR * 1.45f, &hpF, NULL, &htF);
+        bool okB = khm_raycast_outer_multi(meshes, meshCount, C, dBack,     0.05f, domeR * 1.45f, &hpB, NULL, &htB);
+        if (ok0) {
+            hp0.y        = 0.0f;
+            Vec3 tang    = vec3_norm((Vec3){ -irBaseDir.z, 0.0f, irBaseDir.x });
+            Vec3 smoothN = irBaseDir;
+            if (okF && okB) {
+                tang   = vec3_sub(hpB, hpF);
+                tang.y = 0.0f;
+                tang   = vec3_norm(tang);
+                smoothN = vec3_norm((Vec3){ tang.z, 0.0f, -tang.x });
+                if (smoothN.x < 0.0f) smoothN = vec3_scale(smoothN, -1.0f);
+                if (tang.z    < 0.0f) tang    = vec3_scale(tang,    -1.0f);
+            }
+            *outIrPos  = vec3_sub(hp0, vec3_scale(smoothN, 0.0012f));
+            *outIrNorm = smoothN;
+            *outIrTang = tang;
+            solvedIr   = true;
+        }
+    }
+
+    /* 3. Surface-Conforming Multi-Candidate Diagonal V-Lite Solver (4x4 rear-quarter Velcro sweep):
+     *    Conforms to curved domes, AirFrame overlaps, helmet covers/scrim & automatically dodges
+     *    side flashlights, cameras, ear-pro mounts and rear battery packs! */
+    const float elevs[4]  = { 28.0f, 35.0f, 42.0f, 49.0f };
+    const float azs[4]    = { 34.0f, 44.0f, 52.0f, 60.0f };
+    const float idealElev = 30.0f;
+    const float idealAz   = 48.0f;
+    const float diagDeg   = 48.0f;
+
+    VliteCandidate grid[2][16];
+    for (int s = 0; s < 2; ++s) {
+        float sgn = (s == 0) ? -1.0f : 1.0f;
+        int idx   = 0;
+        for (int ie = 0; ie < 4; ++ie) {
+            for (int ia = 0; ia < 4; ++ia) {
+                grid[s][idx++] = eval_vlite_candidate(meshes, meshCount, C, domeR, sgn,
+                                                      elevs[ie], azs[ia], diagDeg, idealElev, idealAz);
+            }
+        }
+    }
+
+    /* Prefer mirror-symmetric placement whenever both flanks have a clean patch */
+    int   bestSym      = -1;
+    float bestSymScore = 1e9f;
+    for (int k = 0; k < 16; ++k) {
+        if (grid[0][k].valid && grid[1][k].valid &&
+            grid[0][k].score < 24.0f && grid[1][k].score < 24.0f) {
+            float scPair = grid[0][k].score + grid[1][k].score;
+            if (scPair < bestSymScore) {
+                bestSymScore = scPair;
+                bestSym      = k;
+            }
+        }
+    }
+
+    VliteCandidate chosen[2];
+    if (bestSym >= 0) {
+        chosen[0] = grid[0][bestSym];
+        chosen[1] = grid[1][bestSym];
+    } else {
+        for (int s = 0; s < 2; ++s) {
+            int   bi = -1;
+            float bs = 1e9f;
+            for (int k = 0; k < 16; ++k) {
+                if (grid[s][k].valid && grid[s][k].score < bs) {
+                    bs = grid[s][k].score;
+                    bi = k;
+                }
+            }
+            if (bi >= 0) chosen[s] = grid[s][bi];
+            else {
+                memset(&chosen[s], 0, sizeof(chosen[s]));
+                chosen[s].score = 1e9f;
+            }
+        }
+    }
+
+    bool obsR = (!chosen[0].valid) || (chosen[0].score > 85.0f);
+    bool obsL = (!chosen[1].valid) || (chosen[1].score > 85.0f);
+    if (outObsR) *outObsR = obsR;
+    if (outObsL) *outObsL = obsL;
+
+    if (chosen[0].valid && chosen[1].valid && !obsR && !obsL) {
+        *outAutoVisCount = 2;
+        for (int s = 0; s < 2; ++s) {
+            outVisPos[s]  = chosen[s].pos;
+            outVisNorm[s] = chosen[s].norm;
+            outVisTang[s] = chosen[s].tang;
+        }
+    } else if (chosen[0].valid && !obsR) {
+        *outAutoVisCount = 1;
+        outVisPos[0]  = chosen[0].pos;
+        outVisNorm[0] = chosen[0].norm;
+        outVisTang[0] = chosen[0].tang;
+        if (chosen[1].valid) {
+            outVisPos[1]  = chosen[1].pos;
+            outVisNorm[1] = chosen[1].norm;
+            outVisTang[1] = chosen[1].tang;
+        }
+    } else if (chosen[1].valid && !obsL) {
+        *outAutoVisCount = 1;
+        outVisPos[0]  = chosen[1].pos;
+        outVisNorm[0] = chosen[1].norm;
+        outVisTang[0] = chosen[1].tang;
+        if (chosen[0].valid) {
+            outVisPos[1]  = chosen[0].pos;
+            outVisNorm[1] = chosen[0].norm;
+            outVisTang[1] = chosen[0].tang;
+        }
+    } else {
+        Vec3 dRear = vec3_norm((Vec3){ 0.35f, 0.0f, 0.936f });
+        Vec3 hpR; float htR = 0.0f;
+        *outAutoVisCount = 1;
+        if (khm_raycast_outer_multi(meshes, meshCount, C, dRear, 0.05f, domeR * 1.48f, &hpR, NULL, &htR)) {
+            hpR.y         = 0.0f;
+            outVisPos[0]  = vec3_sub(hpR, vec3_scale(dRear, 0.0005f));
+            outVisTang[0] = (Vec3){ 0.0f, 1.0f, 0.0f };
+            outVisNorm[0] = dRear;
+        }
+    }
+
+    return solvedIr || chosen[0].valid || chosen[1].valid;
+}
+
+static bool extract_khm_mesh_view(const char* fileName, uint32_t khmModelHash, KhmMeshView* outView) {
+    memset(outView, 0, sizeof(*outView));
+    if (!g_fnGetModel || !fileName || !fileName[0] || khmModelHash == 0u || g_offModelMesh < 0) return false;
+    DK2_HashedString hs;
+    hs.m_pString = fileName;
+    hs.m_hash    = khmModelHash;
+    hs._pad      = 0u;
+    const uint8_t* modelDef = (const uint8_t*)g_fnGetModel(&hs);
+    if (!modelDef) return false;
+    const uint8_t* mesh = *(const uint8_t* const*)(modelDef + g_offModelMesh);
+    if (!mesh) return false;
+
+    int32_t         numVerts   = (g_offMeshNumVerts   >= 0) ? *(const int32_t*)(mesh + g_offMeshNumVerts) : 0;
+    const Vec3*     verts      = (g_offMeshVerts      >= 0) ? *(const Vec3* const*)(mesh + g_offMeshVerts) : NULL;
+    int32_t         numIndices = (g_offMeshNumIndices >= 0) ? *(const int32_t*)(mesh + g_offMeshNumIndices) : 0;
+    const uint16_t* indices    = (g_offMeshIndices    >= 0) ? *(const uint16_t* const*)(mesh + g_offMeshIndices) : NULL;
+    if (!verts || !indices || numVerts <= 0 || numVerts >= 200000 || numIndices < 3 || numIndices >= 600000) {
+        return false;
+    }
+
+    Vec3 bmin = verts[0], bmax = verts[0];
+    for (int32_t vi = 1; vi < numVerts; ++vi) {
+        Vec3 v = verts[vi];
+        if (v.x < bmin.x) bmin.x = v.x;
+        if (v.y < bmin.y) bmin.y = v.y;
+        if (v.z < bmin.z) bmin.z = v.z;
+        if (v.x > bmax.x) bmax.x = v.x;
+        if (v.y > bmax.y) bmax.y = v.y;
+        if (v.z > bmax.z) bmax.z = v.z;
+    }
+    outView->verts      = verts;
+    outView->numVerts   = numVerts;
+    outView->indices    = indices;
+    outView->numIndices = numIndices;
+    outView->bmin       = bmin;
+    outView->bmax       = bmax;
+    return true;
+}
+
+/* Probe one rear-lateral helmet flank (fallback when triangle indices are unavailable) */
 static bool probe_vlite_flank(const Vec3* verts, int32_t numVerts, float peakX, float sign,
-                              Vec3* outAnchor, Vec3* outTangent, bool* outObstructed) {
+                              Vec3* outAnchor, Vec3* outTangent, Vec3* outNormal, bool* outObstructed) {
     float xLo = peakX - 0.072f;
     if (xLo < 0.170f) xLo = 0.170f;
     float xHi = peakX - 0.018f;
@@ -1327,10 +2021,14 @@ static bool probe_vlite_flank(const Vec3* verts, int32_t numVerts, float peakX, 
     outAnchor->y = (float)(sy / (double)surfCnt) + uy * 0.005f;
     outAnchor->z = (float)(sz / (double)surfCnt) + uz * 0.005f;
 
-    /* Tangent running along the helmet's rear-lateral velcro rim */
-    outTangent->x = 0.0f;
-    outTangent->y = 0.68f;
-    outTangent->z = -sign * 0.73f;
+    /* Reference-style ~50-deg diagonal tangent climbing UP (+X) & FORWARD (-Z) along rear ARC rail */
+    outTangent->x =  0.74f;
+    outTangent->y =  sign * 0.34f;
+    outTangent->z = -0.58f;
+    *outTangent   = vec3_norm(*outTangent);
+    if (outNormal) {
+        *outNormal = vec3_norm((Vec3){ ux, uy, uz });
+    }
     return true;
 }
 
@@ -1352,23 +2050,32 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
     e->hash             = fnHash;
     e->kind             = KHM_UNKNOWN;
     e->isCoverLayer     = name_is_cover_overlay(e->baseName);
+    e->hasBuiltInStrobe = false;
+    e->domeRadius       = 0.115f;
     e->autoVisCount     = 1;
-    e->irAnchorLocal    = (Vec3){ 0.255f,  0.000f, 0.045f };
-    e->visAnchorLocal[0]= (Vec3){ 0.200f, -0.075f, 0.092f };
-    e->visAnchorLocal[1]= (Vec3){ 0.200f,  0.075f, 0.092f };
-    e->visTangentLocal[0]= (Vec3){ 0.0f, 0.68f,  0.73f };
-    e->visTangentLocal[1]= (Vec3){ 0.0f, 0.68f, -0.73f };
+    e->irAnchorLocal    = (Vec3){ 0.240f,  0.000f, 0.030f };
+    e->irTangentLocal   = vec3_norm((Vec3){ -0.22f, 0.00f, 0.97f });
+    e->irNormalLocal    = vec3_norm((Vec3){ 0.97f, 0.00f, 0.22f });
+    e->visAnchorLocal[0]= (Vec3){ 0.170f, -0.083f, 0.068f };
+    e->visAnchorLocal[1]= (Vec3){ 0.170f,  0.083f, 0.068f };
+    e->visTangentLocal[0]= vec3_norm((Vec3){ 0.74f, -0.34f, -0.58f });
+    e->visTangentLocal[1]= vec3_norm((Vec3){ 0.74f,  0.34f, -0.58f });
+    e->visNormalLocal[0]= vec3_norm((Vec3){ 0.34f, -0.69f, 0.64f });
+    e->visNormalLocal[1]= vec3_norm((Vec3){ 0.34f,  0.69f, 0.64f });
 
     bool explicitAcc = name_is_explicit_accessory(e->baseName);
     bool softGear    = name_is_soft_headgear(e->baseName);
     bool hintsHelm   = name_hints_helmet(e->fileName);
+    bool compExcl    = name_is_composite_excluded(e->baseName);
 
     if (explicitAcc && !hintsHelm && !e->isCoverLayer) {
-        e->kind = KHM_ACCESSORY;
+        e->kind               = KHM_ACCESSORY;
+        e->includeInComposite = !compExcl;
         return e;
     }
     if (softGear && !hintsHelm) {
-        e->kind = KHM_SOFT_HEADGEAR;
+        e->kind               = KHM_SOFT_HEADGEAR;
+        e->includeInComposite = false;
         return e;
     }
 
@@ -1450,7 +2157,37 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
         (bmax.z >= 0.055f);
 
     if (!geomLooksLikeHelmet) {
-        e->kind = softGear ? KHM_SOFT_HEADGEAR : KHM_ACCESSORY;
+        /* Detect standalone head-attached strobe meshes by name (manta_strobe, usf_helmet_strobe, mt_gwot_strobe)
+         * OR by pure 3D crown geometry (catches unnamed BV addon meshes like bonebreaker_acc, vanderbilt_acc2) */
+        bool isNamedStrobe = helper_name_is_strobe(e->baseName) || str_contains_ci(e->baseName, "manta");
+        bool isNonStrobeGear = str_contains_ci(e->baseName, "nvg") || str_contains_ci(e->baseName, "g24") ||
+                               str_contains_ci(e->baseName, "shroud") || str_contains_ci(e->baseName, "visor") ||
+                               str_contains_ci(e->baseName, "glass") || str_contains_ci(e->baseName, "goggle");
+        float midY = 0.5f * (bmin.y + bmax.y);
+        float midZ = 0.5f * (bmin.z + bmax.z);
+        bool geomLooksLikeCrownStrobe =
+            !isNonStrobeGear &&
+            (bmax.x >= 0.235f && bmax.x <= 0.360f) &&
+            (fabsf(midY) <= 0.036f) &&
+            (midZ >= -0.025f && midZ <= 0.140f) &&
+            (widthY >= 0.020f && widthY <= 0.095f) &&
+            (depthZ >= 0.028f && depthZ <= 0.135f) &&
+            (heightX >= 0.008f && heightX <= 0.068f);
+
+        if ((isNamedStrobe || geomLooksLikeCrownStrobe) &&
+            verts && numVerts > 0 && numVerts < 200000 &&
+            bmax.x >= (isNamedStrobe ? 0.10f : 0.16f) && bmax.x <= 0.42f) {
+            e->kind               = KHM_SEPARATE_STROBE;
+            e->includeInComposite = true;
+            e->hasBuiltInStrobe   = true;
+            e->crownMaxX          = bmax.x;
+            e->irAnchorLocal      = (Vec3){ bmax.x + 0.002f, midY, midZ };
+            e->irNormalLocal      = vec3_norm((Vec3){ 0.94f, 0.0f, 0.34f });
+            e->irTangentLocal     = vec3_norm((Vec3){ -0.34f, 0.0f, 0.94f });
+            return e;
+        }
+        e->kind               = softGear ? KHM_SOFT_HEADGEAR : KHM_ACCESSORY;
+        e->includeInComposite = (!softGear && !compExcl);
         return e;
     }
 
@@ -1461,21 +2198,53 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
             str_contains_ci(e->baseName, "balaclava") ||
             str_contains_ci(e->baseName, "mask") ||
             str_contains_ci(e->baseName, "strap")) {
-            e->kind = KHM_ACCESSORY;
+            e->kind               = KHM_ACCESSORY;
+            e->includeInComposite = false;
             return e;
         }
     }
 
-    e->kind      = KHM_HELMET_SHELL;
-    e->crownMaxX = bmax.x;
-    /* Primary helmet shell beats cover/scrim/acc overlays for identity, while covers
-     * still bump surface clearance in resolve_human_strobe_positions(). */
+    if (str_contains_ci(e->baseName, "_acc")) {
+        /* Multi-mesh BV/Dron accessory overlays (battery packs, rails, lights) participate
+         * in composite raycasting without ever overriding the primary helmet shell! */
+        e->kind               = KHM_ACCESSORY;
+        e->includeInComposite = !compExcl;
+        e->crownMaxX          = bmax.x;
+        return e;
+    }
+
+    e->kind               = KHM_HELMET_SHELL;
+    e->includeInComposite = true;
+    e->crownMaxX          = bmax.x;
+    /* Primary helmet shell beats cover/scrim overlays for identity */
     e->shellScore = (hintsHelm ? 10.0f : 0.0f) - (e->isCoverLayer ? 6.0f : 0.0f) +
                     bmax.x * 10.0f + widthY + depthZ;
 
-    /* 3. Auto-detect IR top-rear strobe / crown peak */
+    /* 3. Precision Triangle-Mesh Surface Solver (surface-conforming dome, crown strobe & V-Lite fit) */
+    int32_t         numIndices = (g_offMeshNumIndices >= 0) ? *(const int32_t*)(mesh + g_offMeshNumIndices) : 0;
+    const uint16_t* indices    = (g_offMeshIndices >= 0) ? *(const uint16_t* const*)(mesh + g_offMeshIndices) : NULL;
+    bool solvedByTriangles     = false;
+
+    if (verts && indices && numVerts > 20 && numVerts < 200000 && numIndices >= 30 && numIndices < 600000) {
+        KhmMeshView baseView;
+        baseView.verts      = verts;
+        baseView.numVerts   = numVerts;
+        baseView.indices    = indices;
+        baseView.numIndices = numIndices;
+        baseView.bmin       = bmin;
+        baseView.bmax       = bmax;
+
+        solvedByTriangles = solve_helmet_surface_multi(
+            &baseView, 1, e->hasHelper,
+            &e->domeRadius, &e->hasBuiltInStrobe,
+            &e->irAnchorLocal, &e->irNormalLocal, &e->irTangentLocal,
+            e->visAnchorLocal, e->visNormalLocal, e->visTangentLocal,
+            &e->autoVisCount, &e->flankObsR, &e->flankObsL);
+    }
+
+    /* Fallback vertex-only heuristic if mesh had no triangle indices */
     float peakX = bmax.x;
-    if (verts && numVerts > 0 && numVerts < 200000) {
+    if (!solvedByTriangles && verts && numVerts > 0 && numVerts < 200000) {
         float pMax = -1e9f;
         for (int32_t vi = 0; vi < numVerts; ++vi) {
             Vec3 v = verts[vi];
@@ -1509,16 +2278,17 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
         }
 
         /* 4. Auto-detect Visible V-Lite rear-side flank anchors & per-helmet 1-vs-2 count */
-        Vec3 vR = {0}, tR = {0}, vL = {0}, tL = {0};
+        Vec3 vR = {0}, tR = {0}, nR = {0}, vL = {0}, tL = {0}, nL = {0};
         bool obsR = false, obsL = false;
-        bool hasR = probe_vlite_flank(verts, numVerts, peakX, -1.0f, &vR, &tR, &obsR);
-        bool hasL = probe_vlite_flank(verts, numVerts, peakX, +1.0f, &vL, &tL, &obsL);
+        bool hasR = probe_vlite_flank(verts, numVerts, peakX, -1.0f, &vR, &tR, &nR, &obsR);
+        bool hasL = probe_vlite_flank(verts, numVerts, peakX, +1.0f, &vL, &tL, &nL, &obsL);
         e->flankObsR = obsR;
         e->flankObsL = obsL;
 
         /* Rear-center upper shell fallback (clamped to Z <= 0.145m to ignore rear cables/antennas) */
         Vec3 vRear = { peakX - 0.040f, 0.0f, clampf(bmax.z + 0.005f, 0.085f, 0.145f) };
         Vec3 tRear = { 0.0f, 1.0f, 0.0f };
+        Vec3 nRear = vec3_norm((Vec3){ 0.35f, 0.0f, 0.93f });
         {
             float xLo = (peakX - 0.072f > 0.170f) ? (peakX - 0.072f) : 0.170f;
             float maxZ = -1e9f;
@@ -1554,29 +2324,37 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
             e->autoVisCount       = 2;
             e->visAnchorLocal[0]  = vR;
             e->visTangentLocal[0] = tR;
+            e->visNormalLocal[0]  = nR;
             e->visAnchorLocal[1]  = vL;
             e->visTangentLocal[1] = tL;
+            e->visNormalLocal[1]  = nL;
         } else if (hasR && !obsR) {
             /* Only -Y flank clear -> Single V-Lite preset on -Y flank */
             e->autoVisCount       = 1;
             e->visAnchorLocal[0]  = vR;
             e->visTangentLocal[0] = tR;
+            e->visNormalLocal[0]  = nR;
             e->visAnchorLocal[1]  = hasL ? vL : vRear;
             e->visTangentLocal[1] = hasL ? tL : tRear;
+            e->visNormalLocal[1]  = hasL ? nL : nRear;
         } else if (hasL && !obsL) {
             /* Only +Y flank clear -> Single V-Lite preset on +Y flank */
             e->autoVisCount       = 1;
             e->visAnchorLocal[0]  = vL;
             e->visTangentLocal[0] = tL;
+            e->visNormalLocal[0]  = nL;
             e->visAnchorLocal[1]  = hasR ? vR : vRear;
             e->visTangentLocal[1] = hasR ? tR : tRear;
+            e->visNormalLocal[1]  = hasR ? nR : nRear;
         } else {
             /* Both flanks occupied by side gear -> Single V-Lite cleanly on rear-center shell */
             e->autoVisCount       = 1;
             e->visAnchorLocal[0]  = vRear;
             e->visTangentLocal[0] = tRear;
+            e->visNormalLocal[0]  = nRear;
             e->visAnchorLocal[1]  = hasL ? vL : vRear;
             e->visTangentLocal[1] = hasL ? tL : tRear;
+            e->visNormalLocal[1]  = hasL ? nL : nRear;
         }
     }
 
@@ -1721,6 +2499,7 @@ static bool init_gl_resources(void) {
     LOAD_GL(DeleteShader,          glDeleteShader);
     LOAD_GL(CreateProgram,         glCreateProgram);
     LOAD_GL(AttachShader,          glAttachShader);
+    LOAD_GL(BindAttribLocation,    glBindAttribLocation);
     LOAD_GL(LinkProgram,           glLinkProgram);
     LOAD_GL(GetProgramiv,          glGetProgramiv);
     LOAD_GL(DeleteProgram,         glDeleteProgram);
@@ -1732,6 +2511,11 @@ static bool init_gl_resources(void) {
     LOAD_GL(UniformMatrix4fv,      glUniformMatrix4fv);
     LOAD_GL(GenVertexArrays,       glGenVertexArrays);
     LOAD_GL(BindVertexArray,       glBindVertexArray);
+    LOAD_GL(GenBuffers,            glGenBuffers);
+    LOAD_GL(BindBuffer,            glBindBuffer);
+    LOAD_GL(BufferData,            glBufferData);
+    LOAD_GL(EnableVertexAttribArray, glEnableVertexAttribArray);
+    LOAD_GL(VertexAttribPointer,   glVertexAttribPointer);
     LOAD_GL(BlendFuncSeparate,     glBlendFuncSeparate);
     LOAD_GL(BlendEquationSeparate, glBlendEquationSeparate);
     LOAD_GL(BindFramebuffer,       glBindFramebuffer);
@@ -1788,6 +2572,94 @@ static bool init_gl_resources(void) {
     g_gl.uParams2  = g_gl.GetUniformLocation(prog, "uParams2");
 
     g_gl.GenVertexArrays(1, &g_gl.vao);
+
+    /* Compile 3D Physical Module Shell shader & upload 1:1 procedural meshes */
+    {
+        GLuint svs = g_gl.CreateShader(GL_VERTEX_SHADER);
+        GLuint sfs = g_gl.CreateShader(GL_FRAGMENT_SHADER);
+        g_gl.ShaderSource(svs, 1, &k_shellVertSrc, NULL);
+        g_gl.CompileShader(svs);
+        GLint sok1 = 0, sok2 = 0, slink = 0;
+        g_gl.GetShaderiv(svs, GL_COMPILE_STATUS, &sok1);
+        g_gl.ShaderSource(sfs, 1, &k_shellFragSrc, NULL);
+        g_gl.CompileShader(sfs);
+        g_gl.GetShaderiv(sfs, GL_COMPILE_STATUS, &sok2);
+
+        if (sok1 && sok2) {
+            GLuint sp = g_gl.CreateProgram();
+            g_gl.AttachShader(sp, svs);
+            g_gl.AttachShader(sp, sfs);
+            g_gl.BindAttribLocation(sp, 0, "inPos");
+            g_gl.BindAttribLocation(sp, 1, "inNorm");
+            g_gl.BindAttribLocation(sp, 2, "inMatGlow");
+            g_gl.LinkProgram(sp);
+            g_gl.GetProgramiv(sp, GL_LINK_STATUS, &slink);
+            if (slink) {
+                g_gl.shellProg      = sp;
+                g_gl.uShellView     = g_gl.GetUniformLocation(sp, "uView");
+                g_gl.uShellProj     = g_gl.GetUniformLocation(sp, "uProj");
+                g_gl.uShellOrigin   = g_gl.GetUniformLocation(sp, "uOrigin");
+                g_gl.uShellAxisX    = g_gl.GetUniformLocation(sp, "uAxisX");
+                g_gl.uShellAxisY    = g_gl.GetUniformLocation(sp, "uAxisY");
+                g_gl.uShellAxisZ    = g_gl.GetUniformLocation(sp, "uAxisZ");
+                g_gl.uShellScale    = g_gl.GetUniformLocation(sp, "uScale");
+                g_gl.uShellCamPos   = g_gl.GetUniformLocation(sp, "uCamPos");
+                g_gl.uShellBodyCol  = g_gl.GetUniformLocation(sp, "uBodyColor");
+                g_gl.uShellLightCol = g_gl.GetUniformLocation(sp, "uLightColor");
+                g_gl.uShellParams   = g_gl.GetUniformLocation(sp, "uShellParams");
+
+                GLint prevVao = 0, prevVbo = 0;
+                glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
+                glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevVbo);
+
+                for (int m = 1; m < SHELL_COUNT; ++m) {
+                    ShellMeshBuf mb;
+                    memset(&mb, 0, sizeof(mb));
+                    if      (m == SHELL_VLITE)    build_shell_vlite(&mb);
+                    else if (m == SHELL_HELSTAR6) build_shell_helstar6(&mb);
+                    else if (m == SHELL_MS2000)   build_shell_ms2000(&mb);
+
+                    if (mb.verts && mb.count > 0) {
+                        g_gl.GenVertexArrays(1, &g_gl.shellVao[m]);
+                        g_gl.GenBuffers(1, &g_gl.shellVbo[m]);
+                        g_gl.BindVertexArray(g_gl.shellVao[m]);
+                        g_gl.BindBuffer(GL_ARRAY_BUFFER, g_gl.shellVbo[m]);
+                        g_gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)mb.count * sizeof(ShellVert)),
+                                        mb.verts, GL_STATIC_DRAW);
+                        g_gl.EnableVertexAttribArray(0);
+                        g_gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(ShellVert),
+                                                 (const void*)offsetof(ShellVert, px));
+                        g_gl.EnableVertexAttribArray(1);
+                        g_gl.VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(ShellVert),
+                                                 (const void*)offsetof(ShellVert, nx));
+                        g_gl.EnableVertexAttribArray(2);
+                        g_gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(ShellVert),
+                                                 (const void*)offsetof(ShellVert, matId));
+                        g_gl.shellVertCount[m] = (GLsizei)mb.count;
+                    }
+                    free(mb.verts);
+                }
+
+                g_gl.BindVertexArray((GLuint)prevVao);
+                g_gl.BindBuffer(GL_ARRAY_BUFFER, (GLuint)prevVbo);
+                g_gl.shellReady = true;
+                if (g_api) {
+                    g_api->Log("FitD: 3D module meshes ready (V-Lite=%d, HEL-STAR 6=%d, MS-2000=%d verts)",
+                               (int)g_gl.shellVertCount[SHELL_VLITE],
+                               (int)g_gl.shellVertCount[SHELL_HELSTAR6],
+                               (int)g_gl.shellVertCount[SHELL_MS2000]);
+                }
+            } else {
+                g_gl.DeleteProgram(sp);
+                if (g_api) g_api->Log("FitD: 3D shell shader link failed");
+            }
+        } else {
+            if (g_api) g_api->Log("FitD: 3D shell shader compile failed (vs=%d fs=%d)", sok1, sok2);
+        }
+        g_gl.DeleteShader(svs);
+        g_gl.DeleteShader(sfs);
+    }
+
     g_gl.ready = true;
     return true;
 }
@@ -1886,10 +2758,83 @@ typedef struct ResolvedStrobe {
 
 typedef struct HumanHelmetMount {
     bool     valid;
+    bool     hasBuiltInStrobe;
+    float    domeRadius;
     int      autoVisCount;
     Vec3     worldPos[CH_COUNT];
     Vec3     worldTangent[CH_COUNT];
+    Vec3     worldNormal[CH_COUNT];
 } HumanHelmetMount;
+
+typedef struct ShellWorldFrame {
+    Vec3  origin;         /* Flush underside Velcro center on helmet */
+    Vec3  axisX;          /* Module right */
+    Vec3  axisY;          /* Module outward normal (+Y) */
+    Vec3  axisZ;          /* Module longitudinal axis (+Z) */
+    Vec3  lightWorldPos;  /* Internal LED emitter world coordinate */
+    float effectiveScale; /* User shellScale * per-helmet dome proportional ratio */
+} ShellWorldFrame;
+
+static void compute_shell_frame(const HumanHelmetMount* mount, int chIdx, const StrobeChannel* cfg,
+                                ShellWorldFrame* out) {
+    Vec3 Y = vec3_norm(mount->worldNormal[chIdx]);
+    /* Gram-Schmidt orthogonalize longitudinal axis Z against outward normal Y */
+    Vec3 rawZ = mount->worldTangent[chIdx];
+    Vec3 Z = vec3_sub(rawZ, vec3_scale(Y, vec3_dot(rawZ, Y)));
+    if (vec3_len(Z) < 1e-4f) {
+        Vec3 alt = (fabsf(Y.y) < 0.9f) ? (Vec3){0.0f, 1.0f, 0.0f} : (Vec3){1.0f, 0.0f, 0.0f};
+        Z = vec3_cross(Y, alt);
+    }
+    Z = vec3_norm(Z);
+    Vec3 X = vec3_norm(vec3_cross(Y, Z));
+    Z = vec3_norm(vec3_cross(X, Y));
+
+    /* Apply user Yaw (around Y), Pitch (around X), Roll (around Z) */
+    const float deg2rad = PI_F / 180.0f;
+    if (fabsf(cfg->shellYawDeg) > 0.01f) {
+        float a = cfg->shellYawDeg * deg2rad;
+        float c = cosf(a), s = sinf(a);
+        Vec3 nx = vec3_add(vec3_scale(X, c), vec3_scale(Z, -s));
+        Vec3 nz = vec3_add(vec3_scale(X, s), vec3_scale(Z,  c));
+        X = vec3_norm(nx);
+        Z = vec3_norm(nz);
+    }
+    if (fabsf(cfg->shellPitchDeg) > 0.01f) {
+        float a = cfg->shellPitchDeg * deg2rad;
+        float c = cosf(a), s = sinf(a);
+        Vec3 ny = vec3_add(vec3_scale(Y, c), vec3_scale(Z, -s));
+        Vec3 nz = vec3_add(vec3_scale(Y, s), vec3_scale(Z,  c));
+        Y = vec3_norm(ny);
+        Z = vec3_norm(nz);
+    }
+    if (fabsf(cfg->shellRollDeg) > 0.01f) {
+        float a = cfg->shellRollDeg * deg2rad;
+        float c = cosf(a), s = sinf(a);
+        Vec3 nx = vec3_add(vec3_scale(X, c), vec3_scale(Y,  s));
+        Vec3 ny = vec3_add(vec3_scale(X,-s), vec3_scale(Y,  c));
+        X = vec3_norm(nx);
+        Y = vec3_norm(ny);
+    }
+
+    /* Precision raycast mount->worldPos already sits flush on the helmet triangle surface */
+    Vec3 basePos = mount->worldPos[chIdx];
+
+    float lx = 0.0f, ly = 0.0f, lz = 0.0f;
+    get_shell_internal_light_local(cfg->shellModel, &lx, &ly, &lz);
+    float domeRatio = clampf(((mount->domeRadius > 0.05f) ? mount->domeRadius : 0.115f) / 0.125f, 0.78f, 1.15f);
+    float sc = clampf(cfg->shellScale, 0.50f, 2.00f) * domeRatio;
+    Vec3 lightWp = vec3_add(
+        basePos,
+        vec3_add(vec3_scale(X, lx * sc),
+                 vec3_add(vec3_scale(Y, ly * sc), vec3_scale(Z, lz * sc))));
+
+    out->origin         = basePos;
+    out->axisX          = X;
+    out->axisY          = Y;
+    out->axisZ          = Z;
+    out->lightWorldPos  = lightWp;
+    out->effectiveScale = sc;
+}
 
 static bool is_occluded_by_world(const void* gameClient, uint32_t entityId, Vec3 camPos, Vec3 strobePos) {
     if (!g_optOccludeWalls || !g_fnRaycastClosest || !gameClient || g_offGcColWorld < 0 ||
@@ -1974,9 +2919,16 @@ static bool resolve_human_helmet_mounts(
 
     const KhmCacheEntry* bestHelmet = NULL;
     const uint8_t*       bestRo     = NULL;
+    uint32_t             bestHelmKhmHash = 0u;
     const KhmCacheEntry* bestCover  = NULL; /* Layered BV scrim / tape / helmet cover */
+    const KhmCacheEntry* bestStrobe = NULL; /* Standalone strobe attachment (manta_strobe, usf_helmet_strobe) */
     const KhmCacheEntry* bestSoft   = NULL;
     const uint8_t*       bestSoftRo = NULL;
+
+    /* Track solid helmet-mounted overlays (covers, scrim, lights, battery packs, Dron _acc*) for composite solve */
+    const KhmCacheEntry* compKcs[MAX_COMP_MESH_PARTS];
+    uint32_t             compKhmHashes[MAX_COMP_MESH_PARTS];
+    int                  compRawCount = 0;
 
     for (int32_t i = 0; i < roCount; ++i) {
         uint32_t idx = roIds[i];
@@ -2005,13 +2957,24 @@ static bool resolve_human_helmet_mounts(
         const KhmCacheEntry* kc = scan_or_get_khm(fileName, khmHash);
         if (!kc) continue;
 
+        if (kc->includeInComposite && compRawCount < MAX_COMP_MESH_PARTS) {
+            compKcs[compRawCount]       = kc;
+            compKhmHashes[compRawCount] = khmHash;
+            ++compRawCount;
+        }
+
         if (kc->kind == KHM_HELMET_SHELL) {
             if (!bestHelmet || kc->shellScore > bestHelmet->shellScore) {
-                bestHelmet = kc;
-                bestRo     = ro;
+                bestHelmet      = kc;
+                bestRo          = ro;
+                bestHelmKhmHash = khmHash;
             }
             if (kc->isCoverLayer && (!bestCover || kc->crownMaxX > bestCover->crownMaxX)) {
                 bestCover = kc;
+            }
+        } else if (kc->kind == KHM_SEPARATE_STROBE) {
+            if (!bestStrobe || kc->crownMaxX > bestStrobe->crownMaxX) {
+                bestStrobe = kc;
             }
         } else if (kc->kind == KHM_SOFT_HEADGEAR) {
             if (!bestSoft) {
@@ -2042,39 +3005,133 @@ static bool resolve_human_helmet_mounts(
         { 0.195f,  0.072f, 0.088f }
     };
     Vec3 localTang[CH_COUNT] = {
-        { 0.0f, 1.0f,  0.00f },
-        { 0.0f, 0.68f, 0.73f },
-        { 0.0f, 0.68f,-0.73f }
+        { -0.28f,  0.00f,  0.96f },
+        {  0.74f, -0.34f, -0.58f },
+        {  0.74f,  0.34f, -0.58f }
+    };
+    Vec3 localNorm[CH_COUNT] = {
+        { 0.96f,  0.00f, 0.28f },
+        { 0.34f, -0.69f, 0.64f },
+        { 0.34f,  0.69f, 0.64f }
     };
 
     const char* activeBaseName = "";
-    bool usedFallback = false;
-    int  autoVisCnt   = 1;
+    bool  usedFallback = false;
+    bool  builtInStrobe = false;
+    float domeRadius = 0.115f;
+    int   autoVisCnt = 1;
 
     if (bestHelmet) {
         scanned[CH_IR]     = bestHelmet->irAnchorLocal;
+        localTang[CH_IR]   = bestHelmet->irTangentLocal;
+        localNorm[CH_IR]   = bestHelmet->irNormalLocal;
         scanned[CH_VIS1]   = bestHelmet->visAnchorLocal[0];
         scanned[CH_VIS2]   = bestHelmet->visAnchorLocal[1];
         localTang[CH_VIS1] = bestHelmet->visTangentLocal[0];
         localTang[CH_VIS2] = bestHelmet->visTangentLocal[1];
+        localNorm[CH_VIS1] = bestHelmet->visNormalLocal[0];
+        localNorm[CH_VIS2] = bestHelmet->visNormalLocal[1];
         autoVisCnt         = bestHelmet->autoVisCount;
+        builtInStrobe      = bestHelmet->hasBuiltInStrobe;
+        domeRadius         = bestHelmet->domeRadius;
         activeBaseName     = bestHelmet->baseName;
 
-        /* Layered BV helmet cover/scrim clearance: bump anchors outward if cover sits outside base shell */
-        if (bestCover && bestCover != bestHelmet) {
-            if (bestCover->irAnchorLocal.x > scanned[CH_IR].x) {
-                scanned[CH_IR].x = bestCover->irAnchorLocal.x;
+        /* Multi-mesh composite helmet solve (covers, scrim, Dron's Armory _acc*, side lights/packs):
+         * cached once per unique loadout hash so V-Lites conform to covers & dodge attached accessories! */
+        if (compRawCount > 1) {
+            uint32_t sortedH[MAX_COMP_MESH_PARTS];
+            int      scnt = 0;
+            for (int ci = 0; ci < compRawCount; ++ci) {
+                if (compKcs[ci] == bestHelmet) continue;
+                sortedH[scnt++] = compKcs[ci]->hash;
             }
-            for (int vi = 0; vi < 2; ++vi) {
-                Vec3 cov = bestCover->visAnchorLocal[vi];
-                int dst = CH_VIS1 + vi;
-                if (cov.z > scanned[dst].z && cov.z <= 0.145f && fabsf(cov.y - scanned[dst].y) < 0.04f) {
-                    scanned[dst].z = cov.z;
-                }
-                if (cov.x > scanned[dst].x && (cov.x - scanned[dst].x) < 0.025f) {
-                    scanned[dst].x = cov.x;
+            /* Insertion sort hashes for order-independent composite key */
+            for (int a = 1; a < scnt; ++a) {
+                uint32_t key = sortedH[a];
+                int b = a - 1;
+                while (b >= 0 && sortedH[b] > key) { sortedH[b + 1] = sortedH[b]; --b; }
+                sortedH[b + 1] = key;
+            }
+            uint32_t compHash = bestHelmet->hash * 16777619u ^ 2166136261u;
+            for (int a = 0; a < scnt; ++a) {
+                compHash = (compHash ^ sortedH[a]) * 16777619u;
+            }
+
+            const CompositeHelmetCacheEntry* ce = NULL;
+            for (int ci = 0; ci < g_compCacheCount; ++ci) {
+                if (g_compCache[ci].compHash == compHash &&
+                    g_compCache[ci].baseHash == bestHelmet->hash &&
+                    g_compCache[ci].partCount == (scnt + 1)) {
+                    ce = &g_compCache[ci];
+                    break;
                 }
             }
+            if (!ce && scnt > 0) {
+                KhmMeshView views[MAX_COMP_MESH_PARTS];
+                int vcnt = 0;
+                if (extract_khm_mesh_view(bestHelmet->fileName, bestHelmKhmHash, &views[0])) {
+                    vcnt = 1;
+                    for (int ci = 0; ci < compRawCount && vcnt < MAX_COMP_MESH_PARTS; ++ci) {
+                        if (compKcs[ci] == bestHelmet) continue;
+                        if (extract_khm_mesh_view(compKcs[ci]->fileName, compKhmHashes[ci], &views[vcnt])) {
+                            ++vcnt;
+                        }
+                    }
+                }
+                if (vcnt > 1) {
+                    int slot = (g_compCacheCount < MAX_COMP_HELMET_CACHE)
+                                   ? g_compCacheCount++
+                                   : (MAX_COMP_HELMET_CACHE - 1);
+                    CompositeHelmetCacheEntry* ne = &g_compCache[slot];
+                    memset(ne, 0, sizeof(*ne));
+                    ne->compHash           = compHash;
+                    ne->baseHash           = bestHelmet->hash;
+                    ne->partCount          = scnt + 1;
+                    ne->domeRadius         = bestHelmet->domeRadius;
+                    ne->hasBuiltInStrobe   = bestHelmet->hasBuiltInStrobe;
+                    ne->irAnchorLocal      = bestHelmet->irAnchorLocal;
+                    ne->irTangentLocal     = bestHelmet->irTangentLocal;
+                    ne->irNormalLocal      = bestHelmet->irNormalLocal;
+                    ne->visAnchorLocal[0]  = bestHelmet->visAnchorLocal[0];
+                    ne->visAnchorLocal[1]  = bestHelmet->visAnchorLocal[1];
+                    ne->visTangentLocal[0] = bestHelmet->visTangentLocal[0];
+                    ne->visTangentLocal[1] = bestHelmet->visTangentLocal[1];
+                    ne->visNormalLocal[0]  = bestHelmet->visNormalLocal[0];
+                    ne->visNormalLocal[1]  = bestHelmet->visNormalLocal[1];
+                    ne->autoVisCount       = bestHelmet->autoVisCount;
+
+                    solve_helmet_surface_multi(
+                        views, vcnt, bestHelmet->hasHelper,
+                        &ne->domeRadius, &ne->hasBuiltInStrobe,
+                        &ne->irAnchorLocal, &ne->irNormalLocal, &ne->irTangentLocal,
+                        ne->visAnchorLocal, ne->visNormalLocal, ne->visTangentLocal,
+                        &ne->autoVisCount, NULL, NULL);
+                    ce = ne;
+                }
+            }
+            if (ce) {
+                scanned[CH_IR]     = ce->irAnchorLocal;
+                localTang[CH_IR]   = ce->irTangentLocal;
+                localNorm[CH_IR]   = ce->irNormalLocal;
+                scanned[CH_VIS1]   = ce->visAnchorLocal[0];
+                scanned[CH_VIS2]   = ce->visAnchorLocal[1];
+                localTang[CH_VIS1] = ce->visTangentLocal[0];
+                localTang[CH_VIS2] = ce->visTangentLocal[1];
+                localNorm[CH_VIS1] = ce->visNormalLocal[0];
+                localNorm[CH_VIS2] = ce->visNormalLocal[1];
+                autoVisCnt         = ce->autoVisCount;
+                builtInStrobe      = ce->hasBuiltInStrobe;
+                domeRadius         = ce->domeRadius;
+            }
+        }
+
+        /* Standalone strobe attachment (e.g. HRT manta_strobe_*.khm, USF usf_helmet_strobe.khm):
+         * guarantee built-in detection & IR lock even if mounted off-centerline */
+        if (bestStrobe && !builtInStrobe) {
+            builtInStrobe    = true;
+            scanned[CH_IR]   = bestStrobe->irAnchorLocal;
+            localNorm[CH_IR] = bestStrobe->irNormalLocal;
+            localTang[CH_IR] = bestStrobe->irTangentLocal;
         }
     } else if (bestSoft) {
         scanned[CH_IR]   = bestSoft->irAnchorLocal;
@@ -2114,6 +3171,8 @@ static bool resolve_human_helmet_mounts(
         g_selInfo.hasHelmet        = (bestHelmet != NULL);
         g_selInfo.usedFallbackBone = usedFallback;
         g_selInfo.hasCoverOverlay  = (bestCover != NULL && bestCover != bestHelmet);
+        g_selInfo.hasBuiltInStrobe = builtInStrobe;
+        g_selInfo.domeRadiusMm     = domeRadius * 1000.0f;
         g_selInfo.autoVisCount     = autoVisCnt;
         snprintf(g_selInfo.helmetBaseName, sizeof(g_selInfo.helmetBaseName), "%s",
                  activeBaseName[0] ? activeBaseName : "(Head Bone Fallback)");
@@ -2130,11 +3189,14 @@ static bool resolve_human_helmet_mounts(
         if (numBones == 0 && mat3x4_is_valid(tr)) {
             Vec3 wp0 = mat3x4_mul_point(tr, localPos[CH_IR]);
             if (vec3_len(vec3_sub(wp0, entOrigin)) < 3.5f) {
-                outMount->valid        = true;
-                outMount->autoVisCount = autoVisCnt;
+                outMount->valid            = true;
+                outMount->hasBuiltInStrobe = builtInStrobe;
+                outMount->domeRadius       = domeRadius;
+                outMount->autoVisCount     = autoVisCnt;
                 for (int c = 0; c < CH_COUNT; ++c) {
                     outMount->worldPos[c]     = mat3x4_mul_point(tr, localPos[c]);
                     outMount->worldTangent[c] = vec3_norm(mat3x4_mul_dir(tr, localTang[c]));
+                    outMount->worldNormal[c]  = vec3_norm(mat3x4_mul_dir(tr, localNorm[c]));
                 }
                 return true;
             }
@@ -2156,11 +3218,14 @@ static bool resolve_human_helmet_mounts(
             if (mat3x4_is_valid(bodyTr) && mat3x4_is_valid(headMat)) {
                 Vec3 wp0 = mat3x4_mul_point(bodyTr, mat3x4_mul_point(headMat, localPos[CH_IR]));
                 if (vec3_len(vec3_sub(wp0, entOrigin)) < 3.5f) {
-                    outMount->valid        = true;
-                    outMount->autoVisCount = autoVisCnt;
+                    outMount->valid            = true;
+                    outMount->hasBuiltInStrobe = builtInStrobe;
+                    outMount->domeRadius       = domeRadius;
+                    outMount->autoVisCount     = autoVisCnt;
                     for (int c = 0; c < CH_COUNT; ++c) {
                         outMount->worldPos[c]     = mat3x4_mul_point(bodyTr, mat3x4_mul_point(headMat, localPos[c]));
                         outMount->worldTangent[c] = vec3_norm(mat3x4_mul_dir(bodyTr, mat3x4_mul_dir(headMat, localTang[c])));
+                        outMount->worldNormal[c]  = vec3_norm(mat3x4_mul_dir(bodyTr, mat3x4_mul_dir(headMat, localNorm[c])));
                     }
                     return true;
                 }
@@ -2187,6 +3252,8 @@ static bool is_channel_cond_met(int condMode, bool nightMission, bool nvgRenderO
             return !nightMission;
         case COND_NIGHT_ONLY:
             return nightMission;
+        case COND_SHELL_ONLY:
+            return false;
         default:
             return true;
     }
@@ -2255,7 +3322,7 @@ static void render_helmet_strobes(const uint8_t* renderer) {
         }
 
         if (g_optFriendlyOnly && !isFriendly) continue;
-        if (g_optDisableOnDead && hp <= 0.0f) continue;
+        /* Physical 3D modules stay attached to dead/downed helmets; only their light turns off below! */
         if (g_optHideInFow && g_offEntHiddenFow >= 0 && *(const uint8_t*)(h + g_offEntHiddenFow)) continue;
 
         if (humanCount < MAX_RENDER_HUMANS) {
@@ -2319,7 +3386,18 @@ static void render_helmet_strobes(const uint8_t* renderer) {
             float pulse = evaluate_channel_intensity(cfg, c, timeSec, entId, teamCol);
             if (pulse <= 0.002f) continue;
 
-            Vec3 wp = mount.worldPos[c];
+            Vec3 wp      = mount.worldPos[c];
+            Vec3 tangDir = mount.worldTangent[c];
+            bool skipIrShell = (c == CH_IR && mount.hasBuiltInStrobe && g_optAutoSkipBuiltIn);
+            if (!skipIrShell && cfg->shellModel > SHELL_NONE && cfg->shellModel < SHELL_COUNT) {
+                ShellWorldFrame sf;
+                compute_shell_frame(&mount, c, cfg, &sf);
+                wp      = sf.lightWorldPos;
+                tangDir = sf.axisZ;
+            } else {
+                /* Slightly float pure-light SDF emitter (4mm outward) so built-in strobe / light-only never clips */
+                wp = vec3_add(wp, vec3_scale(mount.worldNormal[c], 0.004f));
+            }
             if (is_occluded_by_world(gameClient, entId, g_sceneCamPos, wp)) continue;
 
             if (strobeCount >= MAX_RENDER_STROBES) break;
@@ -2329,14 +3407,14 @@ static void render_helmet_strobes(const uint8_t* renderer) {
                 rotAngle = ((float)((entId * 131u + (uint32_t)c * 47u) % 360u) * (PI_F / 180.0f)) * 0.25f +
                            cfg->shapeAngleDeg * (PI_F / 180.0f);
             } else {
-                float tx = vec3_dot(mount.worldTangent[c], camRight);
-                float ty = vec3_dot(mount.worldTangent[c], camUp);
+                float tx = vec3_dot(tangDir, camRight);
+                float ty = vec3_dot(tangDir, camUp);
                 float baseAng = (tx * tx + ty * ty > 1e-5f) ? atan2f(ty, tx) : 0.0f;
                 rotAngle = baseAng + cfg->shapeAngleDeg * (PI_F / 180.0f);
             }
 
             strobes[strobeCount].worldPos     = wp;
-            strobes[strobeCount].worldTangent = mount.worldTangent[c];
+            strobes[strobeCount].worldTangent = tangDir;
             strobes[strobeCount].cfg          = cfg;
             strobes[strobeCount].entityId     = entId;
             strobes[strobeCount].chIdx        = c;
@@ -2431,20 +3509,255 @@ static void render_helmet_strobes(const uint8_t* renderer) {
 }
 
 /* =========================================================================
+ * Pass 1: Depth-Tested 1:1 3D Physical Module Shells (RenderSceneSolid Post)
+ *
+ * Draws physical V-Lite / HEL-STAR 6 / MS-2000(M) meshes directly into DK2's
+ * live scene color+depth FBO right after RenderSceneSolid so they:
+ *   1. Occlude naturally via hardware Z-buffer against helmets, walls & roofs
+ *   2. Receive authentic DK2 NVG LUT, film grain, color grading & FXAA
+ *   3. Stay mounted even when lights are switched OFF or set to Shell Only
+ *   4. Illuminate internally in exact sync with the channel's pulse & RGB
+ * ========================================================================= */
+
+typedef struct ResolvedShell {
+    ShellWorldFrame      frame;
+    const StrobeChannel* cfg;
+    int                  chIdx;
+    float                pulse;
+} ResolvedShell;
+
+static void render_helmet_shells(const uint8_t* renderer) {
+    if (!g_cameraReady || !renderer) return;
+    if (!g_ppGameClient || !*g_ppGameClient || !g_pHumanClientList) return;
+    if (g_api && g_api->GetGameState() != g_stateRunning) return;
+    if (g_offListHead < 0 || g_offListNext < 0 || g_offListOwner < 0) return;
+
+    const uint8_t* gameClient = (const uint8_t*)(*g_ppGameClient);
+    const void* selectedHuman = (g_ppGameInput && *g_ppGameInput && g_fnGetSelectedHuman)
+                                    ? g_fnGetSelectedHuman(*g_ppGameInput)
+                                    : NULL;
+
+    /* Walk Human_Client::typeList */
+    const uint8_t* list = (const uint8_t*)g_pHumanClientList;
+    const uint8_t* end  = *(const uint8_t* const*)(list + g_offListHead);
+    const uint8_t* it   = *(const uint8_t* const*)(list + g_offListNext);
+
+    const uint8_t* humans[MAX_RENDER_HUMANS];
+    int  humanCount        = 0;
+    bool anyFriendlyHasNvg = false;
+    bool selFound          = false;
+
+    for (int guard = 0; it && it != end && guard < 512; ++guard) {
+        const uint8_t* h = *(const uint8_t* const*)(it + g_offListOwner);
+        it = *(const uint8_t* const*)(it + g_offListNext);
+        if (!h) continue;
+
+        int32_t hType = (int32_t)g_humanGoodGuy;
+        if (g_offEntTemplate >= 0 && g_offHumanTmplType >= 0) {
+            const uint8_t* tmpl = *(const uint8_t* const*)(h + g_offEntTemplate);
+            if (tmpl) hType = *(const int32_t*)(tmpl + g_offHumanTmplType);
+        }
+
+        float hp = (g_offEntHealth >= 0) ? *(const float*)(h + g_offEntHealth) : 100.0f;
+        bool isFriendly = (hType == (int32_t)g_humanGoodGuy);
+
+        if (isFriendly && hp > 0.0f) {
+            bool hasNvg = false;
+            if (g_offHumanHasNvg >= 0 && *(const uint8_t*)(h + g_offHumanHasNvg)) hasNvg = true;
+            if (g_offHumanHasPermNvg >= 0 && *(const uint8_t*)(h + g_offHumanHasPermNvg)) hasNvg = true;
+            if (g_offHumanHasScopeNvg >= 0 && *(const uint8_t*)(h + g_offHumanHasScopeNvg)) hasNvg = true;
+            if (hasNvg) anyFriendlyHasNvg = true;
+        }
+
+        if ((const void*)h == selectedHuman) {
+            selFound = true;
+            g_selInfo.hasSelected      = true;
+            g_selInfo.entityId         = (g_offEntId >= 0) ? *(const uint32_t*)(h + g_offEntId) : 0u;
+            g_selInfo.unitIsPersistent = extract_human_unit_key(h, g_selInfo.entityId, g_selInfo.unitKey, sizeof(g_selInfo.unitKey));
+            g_selInfo.unitChMask       = get_unit_ch_mask_by_key(g_selInfo.unitKey);
+        }
+
+        if (g_optFriendlyOnly && !isFriendly) continue;
+        /* Physical 3D modules stay attached to dead/downed helmets; only their light turns off below! */
+        if (g_optHideInFow && g_offEntHiddenFow >= 0 && *(const uint8_t*)(h + g_offEntHiddenFow)) continue;
+
+        if (humanCount < MAX_RENDER_HUMANS) {
+            humans[humanCount++] = h;
+        }
+    }
+    if (!selFound) g_selInfo.hasSelected = false;
+
+    bool nightMission = false;
+    if (renderer && g_offRenMap >= 0 && g_offRenMapNight >= 0) {
+        nightMission = (*(const uint8_t*)(renderer + g_offRenMap + g_offRenMapNight)) != 0;
+    }
+    if (!nightMission && gameClient && g_offGcIsNight >= 0) {
+        nightMission = (*(const uint8_t*)(gameClient + g_offGcIsNight)) != 0;
+    }
+    bool nvgRenderOn = true;
+    if (renderer && g_offRenOpts >= 0 && g_offRenOptsNvg >= 0) {
+        nvgRenderOn = (*(const uint8_t*)(renderer + g_offRenOpts + g_offRenOptsNvg)) != 0;
+    }
+
+    double timeSec = get_strobe_clock_sec(gameClient);
+    ResolvedShell shells[MAX_RENDER_STROBES];
+    int shellCount = 0;
+
+    for (int i = 0; i < humanCount; ++i) {
+        const uint8_t* h = humans[i];
+        uint32_t entId = (g_offEntId >= 0) ? *(const uint32_t*)(h + g_offEntId) : (uint32_t)(i + 1);
+        bool isSel = ((const void*)h == selectedHuman);
+
+        char unitKey[64];
+        extract_human_unit_key(h, entId, unitKey, sizeof(unitKey));
+        const UnitProfile* up = find_unit_profile(unitKey);
+
+        HumanHelmetMount mount;
+        if (!resolve_human_helmet_mounts(renderer, h, up, isSel, &mount) || !mount.valid) {
+            continue;
+        }
+
+        uint32_t teamCol  = (g_offHumanColorIdx >= 0) ? *(const uint32_t*)(h + g_offHumanColorIdx) : 0u;
+        float    hp       = (g_offEntHealth >= 0) ? *(const float*)(h + g_offEntHealth) : 100.0f;
+        bool     isDead   = (g_optDisableOnDead && hp <= 0.0f);
+        uint8_t  unitMask = up ? up->chMask : 0x07u;
+        int      visPol   = (up && up->visSlotPolicy >= 0) ? up->visSlotPolicy : g_optVisSlotPolicy;
+
+        for (int c = 0; c < CH_COUNT; ++c) {
+            if ((unitMask & (1u << c)) == 0u) continue;
+            const StrobeChannel* cfg = (up && up->chCustom[c]) ? &up->chCfg[c] : &g_ch[c];
+            if (!cfg->enabled) continue;
+            if (cfg->shellModel <= SHELL_NONE || cfg->shellModel >= SHELL_COUNT) continue;
+            if (c == CH_IR && mount.hasBuiltInStrobe && g_optAutoSkipBuiltIn) continue;
+
+            if (c == CH_VIS2) {
+                if (visPol == VIS_POLICY_FORCE_1) continue;
+                if (visPol == VIS_POLICY_AUTO && mount.autoVisCount < 2) continue;
+            }
+
+            if (shellCount >= MAX_RENDER_STROBES) break;
+
+            bool missionMaster = (c == CH_IR) ? g_missionIrOn : g_missionVisOn;
+            float pulse = 0.0f;
+            if (!isDead && missionMaster && is_channel_cond_met(cfg->condMode, nightMission, nvgRenderOn, anyFriendlyHasNvg)) {
+                pulse = evaluate_channel_intensity(cfg, c, timeSec, entId, teamCol) *
+                        clampf(cfg->masterBrightPct * 0.01f, 0.1f, 2.5f);
+            }
+
+            compute_shell_frame(&mount, c, cfg, &shells[shellCount].frame);
+            shells[shellCount].cfg   = cfg;
+            shells[shellCount].chIdx = c;
+            shells[shellCount].pulse = pulse;
+            ++shellCount;
+        }
+    }
+
+    if (shellCount <= 0) return;
+    if (!init_gl_resources() || !g_gl.shellReady) return;
+
+    /* Save OpenGL state completely */
+    GLint     prevProg    = 0;
+    GLint     prevVao     = 0;
+    GLint     prevVbo     = 0;
+    GLint     prevDFunc   = GL_LESS;
+    GLboolean prevBlend   = glIsEnabled(GL_BLEND);
+    GLboolean prevDepth   = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean prevCull    = glIsEnabled(GL_CULL_FACE);
+    GLboolean prevDMask   = GL_TRUE;
+    GLboolean prevCMask[4]= { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
+
+    glGetIntegerv(GL_CURRENT_PROGRAM,      &prevProg);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevVbo);
+    glGetIntegerv(GL_DEPTH_FUNC,           &prevDFunc);
+    glGetBooleanv(GL_DEPTH_WRITEMASK,      &prevDMask);
+    glGetBooleanv(GL_COLOR_WRITEMASK,      prevCMask);
+
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+    g_gl.UseProgram(g_gl.shellProg);
+    g_gl.UniformMatrix4fv(g_gl.uShellView, 1, GL_FALSE, g_sceneView.m);
+    g_gl.UniformMatrix4fv(g_gl.uShellProj, 1, GL_FALSE, g_sceneProj.m);
+    g_gl.Uniform3f(g_gl.uShellCamPos, g_sceneCamPos.x, g_sceneCamPos.y, g_sceneCamPos.z);
+
+    float nightFactor = nightMission ? 1.0f : 0.0f;
+    int boundModel = -1;
+
+    for (int i = 0; i < shellCount; ++i) {
+        const ResolvedShell* s = &shells[i];
+        const StrobeChannel* c = s->cfg;
+        int m = c->shellModel;
+        if (m <= SHELL_NONE || m >= SHELL_COUNT || g_gl.shellVertCount[m] <= 0) continue;
+
+        if (m != boundModel) {
+            g_gl.BindVertexArray(g_gl.shellVao[m]);
+            boundModel = m;
+        }
+
+        g_gl.Uniform3f(g_gl.uShellOrigin, s->frame.origin.x, s->frame.origin.y, s->frame.origin.z);
+        g_gl.Uniform3f(g_gl.uShellAxisX,  s->frame.axisX.x,  s->frame.axisX.y,  s->frame.axisX.z);
+        g_gl.Uniform3f(g_gl.uShellAxisY,  s->frame.axisY.x,  s->frame.axisY.y,  s->frame.axisY.z);
+        g_gl.Uniform3f(g_gl.uShellAxisZ,  s->frame.axisZ.x,  s->frame.axisZ.y,  s->frame.axisZ.z);
+        g_gl.Uniform1f(g_gl.uShellScale,  s->frame.effectiveScale);
+        g_gl.Uniform3f(g_gl.uShellBodyCol,
+                       (float)c->shellColorR / 255.0f,
+                       (float)c->shellColorG / 255.0f,
+                       (float)c->shellColorB / 255.0f);
+        g_gl.Uniform3f(g_gl.uShellLightCol,
+                       (float)c->colorR / 255.0f,
+                       (float)c->colorG / 255.0f,
+                       (float)c->colorB / 255.0f);
+        g_gl.Uniform4f(g_gl.uShellParams,
+                       s->pulse,
+                       nightFactor,
+                       (s->chIdx != CH_IR) ? 1.0f : 0.0f,
+                       (float)m);
+
+        glDrawArrays(GL_TRIANGLES, 0, g_gl.shellVertCount[m]);
+    }
+
+    /* Restore OpenGL state */
+    g_gl.BindVertexArray((GLuint)prevVao);
+    g_gl.BindBuffer(GL_ARRAY_BUFFER, (GLuint)prevVbo);
+    g_gl.UseProgram((GLuint)prevProg);
+    glColorMask(prevCMask[0], prevCMask[1], prevCMask[2], prevCMask[3]);
+    glDepthFunc((GLenum)prevDFunc);
+    glDepthMask(prevDMask);
+    if (prevDepth)  glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+    if (prevBlend)  glEnable(GL_BLEND);      else glDisable(GL_BLEND);
+    if (prevCull)   glEnable(GL_CULL_FACE);  else glDisable(GL_CULL_FACE);
+}
+
+/* =========================================================================
  * Safe Hooks (RenderSceneSolid, RenderSceneUI, RenderGame)
  * ========================================================================= */
 
 static int hook_render_scene_solid_pre(DK2ML_Regs* regs, void* user) {
     (void)user;
+    regs->scratch[0] = 0;
     const uint8_t* renderer = (const uint8_t*)DK2ML_Arg(regs, 0);
-    if (renderer && g_offRenCamera >= 0 && g_offCamMatView >= 0 && g_offCamMatProj >= 0) {
+    if (renderer && g_ppRenderer && renderer == (const uint8_t*)(*g_ppRenderer) &&
+        g_offRenCamera >= 0 && g_offCamMatView >= 0 && g_offCamMatProj >= 0) {
         const uint8_t* cam = renderer + g_offRenCamera;
         g_sceneView = *(const Mat4*)(cam + g_offCamMatView);
         g_sceneProj = *(const Mat4*)(cam + g_offCamMatProj);
         if (g_offCamPos >= 0) g_sceneCamPos = *(const Vec3*)(cam + g_offCamPos);
         g_cameraReady = true;
+        regs->scratch[0] = (uint64_t)(uintptr_t)renderer;
     }
     return DK2ML_CALL_ORIGINAL;
+}
+
+static void hook_render_scene_solid_post(DK2ML_Regs* regs, void* user) {
+    (void)user;
+    if (!regs->scratch[0]) return;
+    if (!wglGetCurrentContext()) return;
+    render_helmet_shells((const uint8_t*)(uintptr_t)regs->scratch[0]);
 }
 
 static int hook_render_scene_ui_pre(DK2ML_Regs* regs, void* user) {
@@ -2687,7 +4000,7 @@ static void draw_live_editor_window(void) {
     ui_rect_filled(dl, wx, wy, wx + winW, wy + winH, IM_COL32(16, 20, 26, 240), 6.0f);
     ui_rect_filled(dl, wx, wy, wx + winW, wy + 28.0f, IM_COL32(28, 38, 46, 250), 6.0f);
     ui_rect(dl, wx, wy, wx + winW, wy + winH, IM_COL32(82, 185, 130, 210), 6.0f, 1.5f);
-    ui_text(dl, wx + 12.0f, wy + 7.0f, IM_COL32(190, 255, 215, 255), "FLICKERING IN THE DARK  v1.0  (IR + Dual Visible)");
+    ui_text(dl, wx + 12.0f, wy + 7.0f, IM_COL32(190, 255, 215, 255), "FLICKERING IN THE DARK  v1.1  (3D Modules + IR/Vis)");
 
     /* Close button */
     if (ui_button(dl, mp, clicked, wx + winW - 28.0f, wy + 4.0f, 22.0f, 20.0f,
@@ -2741,11 +4054,11 @@ static void draw_live_editor_window(void) {
                        IM_COL32(dispCfg->colorR, dispCfg->colorG, dispCfg->colorB, 255), 2.0f);
     }
 
-    /* Sub-tabs */
+    /* Sub-tabs (4 tabs) */
     float ty = chy + 27.0f;
-    float tw = (winW - 28.0f) / 3.0f;
-    const char* tabLabels[3] = { "Visuals & Shape", "3D Offset & KHM", "Filters & Keys" };
-    for (int t = 0; t < 3; ++t) {
+    float tw = (winW - 32.0f) / 4.0f;
+    const char* tabLabels[4] = { "Light", "3D Module", "Offset/KHM", "Filters/Keys" };
+    for (int t = 0; t < 4; ++t) {
         uint32_t bg = (g_uiTab == t) ? IM_COL32(55, 140, 95, 255) : IM_COL32(34, 40, 48, 235);
         if (ui_button(dl, mp, clicked, wx + 10.0f + t * (tw + 4.0f), ty, tw, 22.0f,
                       tabLabels[t], bg, IM_COL32(72, 168, 118, 255))) {
@@ -2758,12 +4071,12 @@ static void draw_live_editor_window(void) {
     float y  = ty + 27.0f;
     char  buf[160];
 
-    /* If editing a unit in Tab 0 or Tab 1, show compact Per-Unit Override status banner */
+    /* If editing a unit in Tabs 0..2, show compact Per-Unit Override status banner */
     StrobeChannel scratchCfg = g_ch[g_uiChannel];
     StrobeChannel* ch = &g_ch[g_uiChannel];
     bool unitCustomized = false;
 
-    if (editingUnit && (g_uiTab == 0 || g_uiTab == 1)) {
+    if (editingUnit && (g_uiTab <= 2)) {
         unitCustomized = (activeUp && activeUp->chCustom[g_uiChannel]);
         if (unitCustomized) {
             ch = &activeUp->chCfg[g_uiChannel];
@@ -2976,20 +4289,152 @@ static void draw_live_editor_window(void) {
         if (ui_slider_float(dl, mp, lmbDown, clicked, 12, cx, y, cw, "Master Brightness", buf, &ch->masterBrightPct, 10.0f, 250.0f)) scratchModified = true;
 
     } else if (g_uiTab == 1) {
-        /* --- TAB 1: 3D OFFSET & KHM SCANNER (Global or Selected Unit) --- */
+        /* --- TAB 1: 1:1 3D MODULE SHELL (Model, Scale, Body Presets + RGB, Orientation) --- */
+        ui_rect_filled(dl, cx, y, cx + cw, y + 48.0f, IM_COL32(24, 30, 38, 245), 4.0f);
+        ui_rect(dl, cx, y, cx + cw, y + 48.0f, IM_COL32(75, 130, 105, 180), 4.0f, 1.0f);
+        snprintf(buf, sizeof(buf), "Active Module [%s]: %s",
+                 k_channelShortNames[g_uiChannel], k_shellNames[ch->shellModel]);
+        ui_text(dl, cx + 8.0f, y + 6.0f, IM_COL32(150, 235, 190, 255), buf);
+        ui_text(dl, cx + 8.0f, y + 26.0f, IM_COL32(190, 212, 226, 255), k_shellSpecNotes[ch->shellModel]);
+        y += 56.0f;
+
+        /* Quick 4-Model Selector Row */
+        ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "Select 3D Shell Model:");
+        y += 19.0f;
+        float mw = (cw - 12.0f) / 4.0f;
+        for (int m = 0; m < SHELL_COUNT; ++m) {
+            bool activeM = (ch->shellModel == m);
+            uint32_t bg = activeM ? IM_COL32(46, 128, 86, 255) : IM_COL32(36, 44, 54, 255);
+            uint32_t hv = activeM ? IM_COL32(62, 155, 106, 255) : IM_COL32(58, 72, 86, 255);
+            if (ui_button(dl, mp, clicked, cx + m * (mw + 4.0f), y, mw, 23.0f, k_shellShortNames[m], bg, hv)) {
+                ch->shellModel = m;
+                scratchModified = true;
+                if (!editingUnit || unitCustomized) save_settings_ini();
+            }
+        }
+        y += 28.0f;
+
+        /* Quick Shell-Only toggle + Recommended Preset */
+        float halfW = (cw - 8.0f) * 0.5f;
+        bool isShellOnly = (ch->condMode == COND_SHELL_ONLY);
+        if (ui_button(dl, mp, clicked, cx, y, halfW, 22.0f,
+                      isShellOnly ? "Mode: Shell Only (Light OFF)" : "Quick: Attach Shell Only",
+                      isShellOnly ? IM_COL32(132, 92, 34, 255) : IM_COL32(38, 46, 56, 255),
+                      isShellOnly ? IM_COL32(168, 118, 46, 255) : IM_COL32(58, 72, 86, 255))) {
+            ch->condMode = isShellOnly ? ((g_uiChannel == CH_IR) ? COND_NIGHT_NVG : COND_ALWAYS) : COND_SHELL_ONLY;
+            scratchModified = true;
+            if (!editingUnit || unitCustomized) save_settings_ini();
+        }
+        if (ui_button(dl, mp, clicked, cx + halfW + 8.0f, y, halfW, 22.0f,
+                      "Apply Replica Color/Shape",
+                      IM_COL32(42, 96, 128, 255), IM_COL32(58, 124, 162, 255))) {
+            if (ch->shellModel == SHELL_VLITE) {
+                ch->shellColorR = 152; ch->shellColorG = 136; ch->shellColorB = 112;
+                ch->shape = SHAPE_VLITE_CURVED; ch->shapeAspect = 2.65f;
+                ch->shellScale = get_default_shell_scale(SHELL_VLITE);
+            } else if (ch->shellModel == SHELL_HELSTAR6) {
+                ch->shellColorR = 132; ch->shellColorG = 118; ch->shellColorB = 96;
+                ch->shape = SHAPE_ROUND; ch->pattern = PATTERN_DOUBLE_PULSE;
+                ch->shellScale = get_default_shell_scale(SHELL_HELSTAR6);
+            } else if (ch->shellModel == SHELL_MS2000) {
+                ch->shellColorR = 94; ch->shellColorG = 104; ch->shellColorB = 72;
+                ch->shape = SHAPE_ROUND; ch->pattern = PATTERN_SINGLE_BLINK;
+                ch->shellScale = get_default_shell_scale(SHELL_MS2000);
+            }
+            scratchModified = true;
+            if (!editingUnit || unitCustomized) save_settings_ini();
+        }
+        y += 30.0f;
+
+        /* Body Color Presets + Live Swatch */
+        ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "Body Color Presets:");
+        ui_rect_filled(dl, cx + cw - 46.0f, y - 2.0f, cx + cw, y + 15.0f,
+                       IM_COL32(ch->shellColorR, ch->shellColorG, ch->shellColorB, 255), 3.0f);
+        ui_rect(dl, cx + cw - 46.0f, y - 2.0f, cx + cw, y + 15.0f, IM_COL32(255, 255, 255, 210), 3.0f, 1.0f);
+        y += 19.0f;
+
+        static const struct { const char* name; int r, g, b; } k_bodyPresets[6] = {
+            { "Tan",    152, 136, 112 },
+            { "OD Grn",  94, 104,  72 },
+            { "RgrGrn", 104, 108,  94 },
+            { "Black",   38,  40,  44 },
+            { "Grey",   116, 122, 128 },
+            { "MC Tan", 168, 152, 120 }
+        };
+        float pw = (cw - 20.0f) / 6.0f;
+        for (int p = 0; p < 6; ++p) {
+            if (ui_button(dl, mp, clicked, cx + p * (pw + 4.0f), y, pw, 21.0f,
+                          k_bodyPresets[p].name, IM_COL32(36, 44, 54, 255), IM_COL32(60, 74, 88, 255))) {
+                ch->shellColorR = k_bodyPresets[p].r;
+                ch->shellColorG = k_bodyPresets[p].g;
+                ch->shellColorB = k_bodyPresets[p].b;
+                scratchModified = true;
+                if (!editingUnit || unitCustomized) save_settings_ini();
+            }
+        }
+        y += 26.0f;
+
+        /* Body RGB Selector Sliders */
+        float thirdW = (cw - 16.0f) / 3.0f;
+        float srf = (float)ch->shellColorR, sgf = (float)ch->shellColorG, sbf = (float)ch->shellColorB;
+        snprintf(buf, sizeof(buf), "%d", ch->shellColorR);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 30, cx, y, thirdW, "Body R", buf, &srf, 0.0f, 255.0f)) { ch->shellColorR = (int)lroundf(srf); scratchModified = true; }
+        snprintf(buf, sizeof(buf), "%d", ch->shellColorG);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 31, cx + thirdW + 8.0f, y, thirdW, "Body G", buf, &sgf, 0.0f, 255.0f)) { ch->shellColorG = (int)lroundf(sgf); scratchModified = true; }
+        snprintf(buf, sizeof(buf), "%d", ch->shellColorB);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 32, cx + (thirdW + 8.0f) * 2.0f, y, thirdW, "Body B", buf, &sbf, 0.0f, 255.0f)) { ch->shellColorB = (int)lroundf(sbf); scratchModified = true; }
+        y += 38.0f;
+
+        /* Scale & 3D Orientation Sliders */
+        snprintf(buf, sizeof(buf), "%.2fx", ch->shellScale);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 33, cx, y, cw, "Module Scale (Auto-Fit to Helmet Dome)", buf, &ch->shellScale, 0.50f, 2.00f)) scratchModified = true;
+        y += 38.0f;
+
+        snprintf(buf, sizeof(buf), "%+.0f deg", ch->shellYawDeg);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 34, cx, y, cw, "Yaw (Spin Around Helmet Surface)", buf, &ch->shellYawDeg, -180.0f, 180.0f)) scratchModified = true;
+        y += 38.0f;
+
+        snprintf(buf, sizeof(buf), "%+.0f deg", ch->shellPitchDeg);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 35, cx, y, cw, "Pitch (Tilt Forward / Back)", buf, &ch->shellPitchDeg, -90.0f, 90.0f)) scratchModified = true;
+        y += 38.0f;
+
+        snprintf(buf, sizeof(buf), "%+.0f deg", ch->shellRollDeg);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 36, cx, y, cw, "Roll (Bank Left / Right)", buf, &ch->shellRollDeg, -90.0f, 90.0f)) scratchModified = true;
+        y += 40.0f;
+
+        if (ui_checkbox(dl, mp, clicked, cx, y, cw, "Auto-Skip IR 3D Shell if Helmet Has Built-in Strobe", &g_optAutoSkipBuiltIn)) {
+            save_settings_ini();
+        }
+        y += 26.0f;
+
+        if (ui_button(dl, mp, clicked, cx, y, cw, 24.0f, "Reset Module Scale (DK2 Fit) & Orientation (0 deg)",
+                      IM_COL32(42, 50, 60, 255), IM_COL32(62, 74, 88, 255))) {
+            ch->shellScale = get_default_shell_scale(ch->shellModel);
+            ch->shellYawDeg = ch->shellPitchDeg = ch->shellRollDeg = 0.0f;
+            scratchModified = true;
+            if (!editingUnit || unitCustomized) save_settings_ini();
+        }
+        y += 28.0f;
+        ui_text(dl, cx, y, IM_COL32(150, 172, 188, 255),
+                "Tip: Internal LEDs lock to 3D shells; dead units keep shells unlit.");
+
+    } else if (g_uiTab == 2) {
+        /* --- TAB 2: 3D OFFSET & KHM SCANNER (Global or Selected Unit) --- */
         ui_rect_filled(dl, cx, y, cx + cw, y + 106.0f, IM_COL32(24, 30, 38, 245), 4.0f);
         ui_rect(dl, cx, y, cx + cw, y + 106.0f, IM_COL32(75, 130, 105, 180), 4.0f, 1.0f);
 
         snprintf(buf, sizeof(buf), "Selected Operator KHM Telemetry  [%s]", k_channelShortNames[g_uiChannel]);
         ui_text(dl, cx + 8.0f, y + 6.0f, IM_COL32(150, 235, 190, 255), buf);
         if (g_selInfo.hasSelected) {
-            snprintf(buf, sizeof(buf), "Unit: %s  |  Mesh: %s%s", g_selInfo.unitKey, g_selInfo.helmetBaseName,
-                     g_selInfo.hasCoverOverlay ? " (+Cover)" : "");
+            snprintf(buf, sizeof(buf), "Unit: %s  |  Mesh: %s%s%s", g_selInfo.unitKey, g_selInfo.helmetBaseName,
+                     g_selInfo.hasCoverOverlay ? " (+Cover)" : "",
+                     g_selInfo.hasBuiltInStrobe ? " [Built-in IR]" : "");
             ui_text(dl, cx + 8.0f, y + 26.0f, IM_COL32(235, 242, 248, 255), buf);
-            snprintf(buf, sizeof(buf), "Auto-Scan (cm): Up %.1f | Side %.1f | Back %.1f",
+            snprintf(buf, sizeof(buf), "Auto-Scan (cm): Up %.1f | Side %.1f | Back %.1f  (R=%.0fmm)",
                      g_selInfo.scannedAnchor[g_uiChannel].x * 100.0f,
                      g_selInfo.scannedAnchor[g_uiChannel].y * 100.0f,
-                     g_selInfo.scannedAnchor[g_uiChannel].z * 100.0f);
+                     g_selInfo.scannedAnchor[g_uiChannel].z * 100.0f,
+                     g_selInfo.domeRadiusMm);
             ui_text(dl, cx + 8.0f, y + 46.0f, IM_COL32(185, 210, 225, 255), buf);
             snprintf(buf, sizeof(buf), "Auto V-Lite Slots: %d  |  KHM Override: %s",
                      g_selInfo.autoVisCount,
@@ -3334,6 +4779,9 @@ static void register_options(void) {
           .value = &g_optKeyEditorToggle, .onChange = on_opt_changed },
 
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_HEADER, .label = "[ 3 ] IR Strobe Settings" },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "IR 3D Module Shell",
+          .tooltip = "Attach a 1:1 physical 3D module on the helmet crown (HEL-STAR 6, MS-2000, V-Lite, or None for Light Only).",
+          .value = &g_ch[CH_IR].shellModel, .choices = k_shellNames, .choiceCount = SHELL_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "IR Visibility Condition",
           .value = &g_ch[CH_IR].condMode, .choices = k_condNames, .choiceCount = COND_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "IR Light Shape",
@@ -3347,6 +4795,8 @@ static void register_options(void) {
           .value = &g_ch[CH_IR].freqHz, .min = 0.20f, .max = 5.00f, .format = "%.2f Hz", .onChange = on_opt_changed },
 
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_HEADER, .label = "[ 4 ] Visible #1 (Primary V-Lite)" },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #1 3D Module Shell",
+          .value = &g_ch[CH_VIS1].shellModel, .choices = k_shellNames, .choiceCount = SHELL_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #1 Shape",
           .value = &g_ch[CH_VIS1].shape, .choices = k_shapeNames, .choiceCount = SHAPE_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #1 Pattern",
@@ -3361,6 +4811,8 @@ static void register_options(void) {
           .value = &g_ch[CH_VIS1].colorB, .min = 0.0f, .max = 255.0f, .format = "%d", .onChange = on_opt_changed },
 
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_HEADER, .label = "[ 5 ] Visible #2 (Secondary V-Lite)" },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #2 3D Module Shell",
+          .value = &g_ch[CH_VIS2].shellModel, .choices = k_shellNames, .choiceCount = SHELL_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #2 Shape",
           .value = &g_ch[CH_VIS2].shape, .choices = k_shapeNames, .choiceCount = SHAPE_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #2 Pattern",
@@ -3480,6 +4932,8 @@ static bool resolve_symbols(void) {
     g_offObjBaseMatG     = g_api->GetFieldOffset("KHM::sObjectBase", "matGlobal");
     g_offMeshNumVerts    = g_api->GetFieldOffset("KHM::sObjectMesh", "numVertices");
     g_offMeshVerts       = g_api->GetFieldOffset("KHM::sObjectMesh", "pVertices");
+    g_offMeshNumIndices  = g_api->GetFieldOffset("KHM::sObjectMesh", "numIndices");
+    g_offMeshIndices     = g_api->GetFieldOffset("KHM::sObjectMesh", "pIndices");
     g_offMeshMin         = g_api->GetFieldOffset("KHM::sObjectMesh", "min");
     g_offMeshMax         = g_api->GetFieldOffset("KHM::sObjectMesh", "max");
     g_offMeshVolume      = g_api->GetFieldOffset("KHM::sObjectMesh", "volume");
@@ -3536,7 +4990,7 @@ int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* info) {
         return 1;
     }
 
-    if (api->CreateSafeHook(g_fnRenderSceneSolid, hook_render_scene_solid_pre, NULL, NULL) != DK2ML_OK ||
+    if (api->CreateSafeHook(g_fnRenderSceneSolid, hook_render_scene_solid_pre, hook_render_scene_solid_post, NULL) != DK2ML_OK ||
         api->EnableHook(g_fnRenderSceneSolid) != DK2ML_OK) {
         api->Log("FitD: failed to hook RenderSceneSolid");
         return 1;
