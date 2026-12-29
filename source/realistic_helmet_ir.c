@@ -7,8 +7,8 @@
  * Features:
  *   - 3 fully independent helmet light channels:
  *       * CH_IR   (0): Top-rear Helmet IR Strobe (Hel-Star 6 / MS2000, True IR NVG/Night-only default)
- *       * CH_VIS1 (1): Visible V-Lite #1 (day/night independent, Tactical Green default, rear-side flank)
- *       * CH_VIS2 (2): Visible V-Lite #2 (day/night independent, Tactical Blue default, opposite rear flank)
+ *       * CH_VIS1 (1): Visible V-Lite #1 (day/night independent, Tactical Green steady default, rear-side flank)
+ *       * CH_VIS2 (2): Visible V-Lite #2 (day/night independent, Tactical Green steady default, opposite rear flank)
  *   - Live RAM .khm 3D mesh scanner via CModelLibrary::GetModel (works automatically
  *     with vanilla helmets, Blue Vector multi-skin & layered cover/scrim helmets, and all workshop mods):
  *       * Detects 3D modeled top-rear IR strobe / crown surface for CH_IR.
@@ -86,9 +86,29 @@ enum {
 };
 
 static const char* const k_channelShortNames[CH_COUNT] = {
-    "IR Strobe",
+    "IR/Visible Strobe",
     "Visible #1",
     "Visible #2"
+};
+
+/* Lighting environments for CH_IR ("IR/Visible Strobe") per-condition color & behavior */
+enum {
+    STROBE_ENV_DAY          = 0, /* Daytime maps (!nightMission) */
+    STROBE_ENV_NIGHT_NO_NVG = 1, /* Night maps with NVG filter OFF (naked eye) */
+    STROBE_ENV_NIGHT_NVG    = 2, /* Night maps with NVG filter ON */
+    STROBE_ENV_COUNT        = 3
+};
+
+static const char* const k_strobeEnvNames[STROBE_ENV_COUNT] = {
+    "Day",
+    "Night (NVG Off)",
+    "Night (NVG On)"
+};
+
+static const char* const k_strobeEnvShortNames[STROBE_ENV_COUNT] = {
+    "Day",
+    "Night: No NVG",
+    "Night: NVG On"
 };
 
 /* Lighting / Time-of-Day visibility conditions */
@@ -237,6 +257,33 @@ static const char* const k_syncModeNames[SYNC_MODE_COUNT] = {
 #ifndef GL_STATIC_DRAW
 #define GL_STATIC_DRAW              0x88E4
 #endif
+#ifndef GL_UNIFORM_BUFFER_BINDING
+#define GL_UNIFORM_BUFFER_BINDING   0x8A28
+#endif
+#ifndef GL_UNIFORM_BLOCK_BINDING
+#define GL_UNIFORM_BLOCK_BINDING    0x8A3F
+#endif
+#ifndef GL_INVALID_INDEX
+#define GL_INVALID_INDEX            0xFFFFFFFFu
+#endif
+#ifndef GL_TEXTURE0
+#define GL_TEXTURE0                 0x84C0
+#endif
+#ifndef GL_ACTIVE_TEXTURE
+#define GL_ACTIVE_TEXTURE           0x84E0
+#endif
+#ifndef GL_TEXTURE_COMPARE_MODE
+#define GL_TEXTURE_COMPARE_MODE     0x884C
+#endif
+#ifndef GL_COMPARE_REF_TO_TEXTURE
+#define GL_COMPARE_REF_TO_TEXTURE   0x884E
+#endif
+#ifndef GL_CULL_FACE_MODE
+#define GL_CULL_FACE_MODE           0x0B45
+#endif
+#ifndef GL_FRONT_FACE
+#define GL_FRONT_FACE               0x0B46
+#endif
 
 typedef char GLchar;
 typedef ptrdiff_t GLsizeiptr;
@@ -254,10 +301,17 @@ typedef void   (APIENTRY *PFN_glGetProgramiv)(GLuint, GLenum, GLint*);
 typedef void   (APIENTRY *PFN_glDeleteProgram)(GLuint);
 typedef void   (APIENTRY *PFN_glUseProgram)(GLuint);
 typedef GLint  (APIENTRY *PFN_glGetUniformLocation)(GLuint, const GLchar*);
+typedef void   (APIENTRY *PFN_glUniform1i)(GLint, GLint);
 typedef void   (APIENTRY *PFN_glUniform1f)(GLint, GLfloat);
 typedef void   (APIENTRY *PFN_glUniform3f)(GLint, GLfloat, GLfloat, GLfloat);
 typedef void   (APIENTRY *PFN_glUniform4f)(GLint, GLfloat, GLfloat, GLfloat, GLfloat);
 typedef void   (APIENTRY *PFN_glUniformMatrix4fv)(GLint, GLsizei, GLboolean, const GLfloat*);
+typedef void   (APIENTRY *PFN_glGetUniformiv)(GLuint, GLint, GLint*);
+typedef GLuint (APIENTRY *PFN_glGetUniformBlockIndex)(GLuint, const GLchar*);
+typedef void   (APIENTRY *PFN_glUniformBlockBinding)(GLuint, GLuint, GLuint);
+typedef void   (APIENTRY *PFN_glGetActiveUniformBlockiv)(GLuint, GLuint, GLenum, GLint*);
+typedef void   (APIENTRY *PFN_glGetIntegeri_v)(GLenum, GLuint, GLint*);
+typedef void   (APIENTRY *PFN_glActiveTexture)(GLenum);
 typedef void   (APIENTRY *PFN_glGenVertexArrays)(GLsizei, GLuint*);
 typedef void   (APIENTRY *PFN_glBindVertexArray)(GLuint);
 typedef void   (APIENTRY *PFN_glGenBuffers)(GLsizei, GLuint*);
@@ -285,10 +339,17 @@ typedef struct GLProcs {
     PFN_glDeleteProgram           DeleteProgram;
     PFN_glUseProgram              UseProgram;
     PFN_glGetUniformLocation      GetUniformLocation;
+    PFN_glUniform1i               Uniform1i;
     PFN_glUniform1f               Uniform1f;
     PFN_glUniform3f               Uniform3f;
     PFN_glUniform4f               Uniform4f;
     PFN_glUniformMatrix4fv        UniformMatrix4fv;
+    PFN_glGetUniformiv            GetUniformiv;
+    PFN_glGetUniformBlockIndex    GetUniformBlockIndex;
+    PFN_glUniformBlockBinding     UniformBlockBinding;
+    PFN_glGetActiveUniformBlockiv GetActiveUniformBlockiv;
+    PFN_glGetIntegeri_v           GetIntegeri_v;
+    PFN_glActiveTexture           ActiveTexture;
     PFN_glGenVertexArrays         GenVertexArrays;
     PFN_glBindVertexArray         BindVertexArray;
     PFN_glGenBuffers              GenBuffers;
@@ -314,7 +375,7 @@ typedef struct GLProcs {
     GLint  uParams1; /* x=coreRadiusNorm, y=masterBrightness, z=rotAngle, w=shapeId */
     GLint  uParams2; /* x=shapeAspect, y=isVisible, z=0, w=0 */
 
-    /* Pass 1: Depth-tested 1:1 3D physical module shells */
+    /* Pass 1: Depth-tested 1:1 3D physical module shells (Pass 1A opaque + Pass 1B translucent) */
     bool    shellReady;
     GLuint  shellProg;
     GLint   uShellView;
@@ -328,9 +389,16 @@ typedef struct GLProcs {
     GLint   uShellBodyCol;
     GLint   uShellLightCol;
     GLint   uShellParams;
+    GLint   uShellSceneFlags;
+    GLint   uShellShadowMap;
+    GLuint  shellUniformsBlockIdx;
+    GLuint  shellBoundUboSlot;
     GLuint  shellVao[SHELL_COUNT];
     GLuint  shellVbo[SHELL_COUNT];
     GLsizei shellVertCount[SHELL_COUNT];
+    GLsizei shellOpaqueCount[SHELL_COUNT];
+    GLsizei shellTransStart[SHELL_COUNT];
+    GLsizei shellTransCount[SHELL_COUNT];
 } GLProcs;
 
 static GLProcs g_gl = {0};
@@ -340,15 +408,63 @@ static GLProcs g_gl = {0};
  * ========================================================================= */
 
 typedef struct ModelOffsetOverride {
-    char  baseName[96]; /* lowercase basename, e.g. "sf_outlaw.khm" */
+    char  baseName[128]; /* Helmet skin key, e.g. "fths_gbrs.khm" or "swat_helmet.khm@swat_leader_helmet" */
     float upCm;
     float sideCm;
     float fwdCm;
+    bool  hasShell;      /* true = full Helmet Skin 3D module + light shape + offset override */
+    int   shellModel;
+    float shellScale;
+    float shellYawDeg;
+    float shellPitchDeg;
+    float shellRollDeg;
+    int   shellColorR;
+    int   shellColorG;
+    int   shellColorB;
+    int   shape;         /* SHAPE_* coupled to this 3D module */
+    float shapeAspect;   /* 1.0 .. 4.5 */
+    float shapeAngleDeg; /* -90 .. +90 */
 } ModelOffsetOverride;
+
+typedef struct ResolvedPhysicalModule {
+    int   shellModel;
+    float shellScale;
+    float shellYawDeg;
+    float shellPitchDeg;
+    float shellRollDeg;
+    int   shellColorR;
+    int   shellColorG;
+    int   shellColorB;
+    int   shape;
+    float shapeAspect;
+    float shapeAngleDeg;
+    float upCm;
+    float sideCm;
+    float fwdCm;
+    bool  skinHasShell; /* true when bound to a specific helmet skin's 3D module profile */
+} ResolvedPhysicalModule;
+
+typedef struct StrobeLightProfile {
+    bool  enabled;          /* Whether light emits in this environment (false = 3D shell only) */
+    int   pattern;          /* PATTERN_* */
+    int   syncMode;         /* SYNC_* */
+    float freqHz;           /* 0.20 .. 5.00 */
+    float dutyPct;          /* 5 .. 80 */
+    float afterglowPct;     /* 0 .. 100 */
+    int   colorR;
+    int   colorG;
+    int   colorB;
+    float coreIntensityPct; /* 0 .. 300 */
+    float glowIntensityPct; /* 0 .. 300 */
+    float flareIntensityPct;/* 0 .. 250 */
+    float coreSize;         /* 0.30 .. 3.00 */
+    float glowSize;         /* 0.30 .. 3.00 */
+    float masterBrightPct;  /* 10 .. 250 */
+} StrobeLightProfile;
 
 typedef struct StrobeChannel {
     bool  enabled;
-    int   condMode;         /* COND_* */
+    int   condMode;         /* COND_* (used by VIS1/VIS2; legacy mirror for CH_IR) */
     int   shape;            /* SHAPE_* */
     float shapeAspect;      /* 1.0 .. 4.5 (elongation for Bar / Curved / Oval / Dual) */
     float shapeAngleDeg;    /* -90 .. +90 extra rotation around view normal */
@@ -369,8 +485,10 @@ typedef struct StrobeChannel {
     float coreSize;         /* 0.30 .. 3.00 */
     float glowSize;         /* 0.30 .. 3.00 */
     float masterBrightPct;  /* 10 .. 250 */
+    /* Per-environment light behavior & color for CH_IR (Day / Night NVG Off / Night NVG On) */
+    StrobeLightProfile envProf[STROBE_ENV_COUNT];
     /* Physical 3D Module Shell settings */
-    int   shellModel;       /* SHELL_* (0=None, 1=V-Lite, 2=HEL-STAR 6, 3=MS-2000) */
+    int   shellModel;       /* SHELL_* (0=None, 1=V-Lite, 2=HEL-STAR 6, 3=MS-2000, 4=Manta, 5=Trilobyte) */
     float shellScale;       /* 0.50 .. 2.00 (1.00 = 1:1 real-life mm scale) */
     float shellYawDeg;      /* -180 .. +180 rotation around helmet surface normal */
     float shellPitchDeg;    /* -90 .. +90 tilt forward/back */
@@ -494,7 +612,9 @@ typedef struct SelectedTelemetry {
     float    domeRadiusMm;
     int      autoVisCount;
     bool     hasModelOverride[CH_COUNT];
+    bool     hasSkinShellOverride[CH_COUNT];
     char     helmetBaseName[96];
+    char     helmetSkinKey[128];
     Vec3     scannedAnchor[CH_COUNT];
     Vec3     finalLocal[CH_COUNT];
 } SelectedTelemetry;
@@ -599,6 +719,7 @@ static int32_t  g_offRoDataTr        = -1;
 static int32_t  g_offRoDataNumBones  = -1;
 static int32_t  g_offRoTmplFileName  = -1;
 static int32_t  g_offRoTmplAttach    = -1;
+static int32_t  g_offRoTmplDiffuseTex= -1;
 static int32_t  g_offGeomKhmHash     = -1;
 
 /* Offsets: KHM::sModelDefinition / sObjectMesh / sObjectBase / sSkeleton / sSkeletonNode */
@@ -646,12 +767,18 @@ static bool     g_cameraReady        = false;
 static bool     g_deferredReplayDraw = false;
 
 /* Live Editor Window UI state */
+static const float k_uiWinW          = 472.0f;
+static const float k_uiWinH          = 716.0f;
 static bool     g_uiOpen             = false;
-static bool     g_uiEditUnit         = false; /* false=Global profile, true=Selected Unit profile */
-static int      g_uiChannel          = CH_IR; /* Active channel being edited (0=IR, 1=VIS1, 2=VIS2) */
-static int      g_uiTab              = 0;     /* 0=Strobe & Shape, 1=3D Offset & KHM, 2=Filters & Keys */
+static bool     g_uiEditUnit         = false; /* Tab 0 Light: false=Global, true=Selected Unit */
+static bool     g_uiEditSkin         = false; /* Tab 1/2 3D Module & Offset: false=Global, true=Selected Helmet Skin */
+static int      g_uiChannel          = CH_IR; /* Active channel being edited (0=IR/Vis Strobe, 1=VIS1, 2=VIS2) */
+static int      g_uiStrobeEnv        = STROBE_ENV_NIGHT_NVG; /* Selected lighting env tab for CH_IR */
+static int      g_liveStrobeEnv      = STROBE_ENV_DAY;       /* Live mission lighting env (updated per frame) */
+static int      g_uiTab              = 0;     /* 0=Light, 1=3D Module, 2=Offset/KHM, 3=Filters/Keys */
 static Vec2     g_uiPos              = { 60.0f, 80.0f };
 static bool     g_uiDragging         = false;
+static bool     g_uiCapturing        = false;
 static Vec2     g_uiDragOffset       = { 0.0f, 0.0f };
 static int      g_uiActiveSlider     = -1;
 static int      g_uiCaptureKeyTarget = 0;     /* 0=none, 1=IR, 2=Vis, 3=UnitIR, 4=UnitVis, 5=Editor */
@@ -784,6 +911,83 @@ static void extract_basename_lower(const char* path, char* out, size_t outSz) {
     out[i] = '\0';
 }
 
+static void extract_stem_lower(const char* base, char* out, size_t outSz) {
+    if (!out || outSz == 0) return;
+    out[0] = '\0';
+    if (!base || !base[0]) return;
+    const char* dot = strrchr(base, '.');
+    size_t len = (dot && dot > base) ? (size_t)(dot - base) : strlen(base);
+    if (len >= outSz) len = outSz - 1;
+    for (size_t i = 0; i < len; ++i) {
+        out[i] = (char)tolower((unsigned char)base[i]);
+    }
+    out[len] = '\0';
+}
+
+static void build_helmet_skin_key(const char* khmBase, const char* diffuseTexPath,
+                                  const char* coverBase, char* outKey, size_t outSz) {
+    if (!outKey || outSz == 0) return;
+    outKey[0] = '\0';
+    if (!khmBase || !khmBase[0]) return;
+
+    char khmStem[96] = {0};
+    extract_stem_lower(khmBase, khmStem, sizeof(khmStem));
+
+    char texBase[96] = {0};
+    char texStem[96] = {0};
+    if (diffuseTexPath && diffuseTexPath[0]) {
+        extract_basename_lower(diffuseTexPath, texBase, sizeof(texBase));
+        extract_stem_lower(texBase, texStem, sizeof(texStem));
+    }
+
+    char covStem[96] = {0};
+    if (coverBase && coverBase[0] && _stricmp(coverBase, khmBase) != 0) {
+        extract_stem_lower(coverBase, covStem, sizeof(covStem));
+    }
+
+    bool addTex = (texStem[0] != '\0' && _stricmp(texStem, khmStem) != 0);
+    bool addCov = (covStem[0] != '\0');
+
+    if (addTex && addCov) {
+        snprintf(outKey, outSz, "%s@%s+%s", khmBase, texStem, covStem);
+    } else if (addTex) {
+        snprintf(outKey, outSz, "%s@%s", khmBase, texStem);
+    } else if (addCov) {
+        snprintf(outKey, outSz, "%s+%s", khmBase, covStem);
+    } else {
+        snprintf(outKey, outSz, "%s", khmBase);
+    }
+}
+
+static void format_short_skin_label(const char* skinKey, char* out, size_t outSz, size_t maxChars) {
+    if (!out || outSz == 0) return;
+    out[0] = '\0';
+    if (!skinKey || !skinKey[0]) return;
+
+    char clean[128] = {0};
+    const char* khmExt = strstr(skinKey, ".khm");
+    if (khmExt) {
+        size_t pre = (size_t)(khmExt - skinKey);
+        if (pre >= sizeof(clean)) pre = sizeof(clean) - 1;
+        memcpy(clean, skinKey, pre);
+        snprintf(clean + pre, sizeof(clean) - pre, "%s", khmExt + 4);
+    } else {
+        snprintf(clean, sizeof(clean), "%s", skinKey);
+    }
+
+    size_t len = strlen(clean);
+    if (maxChars >= 4 && len > maxChars) {
+        size_t keep = maxChars - 2;
+        if (keep >= outSz - 3) keep = outSz - 3;
+        memcpy(out, clean, keep);
+        out[keep]     = '.';
+        out[keep + 1] = '.';
+        out[keep + 2] = '\0';
+    } else {
+        snprintf(out, outSz, "%s", clean);
+    }
+}
+
 static void vk_to_name(int vk, char* buf, size_t sz) {
     if (vk <= 0 || vk >= 255) { snprintf(buf, sz, "None"); return; }
     if (vk >= VK_F1 && vk <= VK_F12) { snprintf(buf, sz, "F%d", vk - VK_F1 + 1); return; }
@@ -816,13 +1020,142 @@ static void vk_to_name(int vk, char* buf, size_t sz) {
 
 static float get_default_shell_scale(int shellModel) {
     /* Effective scale is multiplied by per-helmet dome ratio (domeR / 0.125m, ~0.87-0.96 on vanilla).
-     * 0.96/0.94/0.90 here delivers true real-life proportions across both compact vanilla & larger modded shells. */
+     * Calibrated per real-world footprint across both compact vanilla & larger modded shells. */
     switch (shellModel) {
-        case SHELL_HELSTAR6: return 0.96f;
-        case SHELL_VLITE:    return 0.94f;
-        case SHELL_MS2000:   return 0.90f;
-        default:             return 1.00f;
+        case SHELL_HELSTAR6:  return 0.96f;
+        case SHELL_VLITE:     return 0.94f;
+        case SHELL_MS2000:    return 0.90f;
+        case SHELL_MANTA:     return 0.98f;
+        case SHELL_TRILOBYTE: return 0.96f;
+        default:              return 1.00f;
     }
+}
+
+static void get_default_shell_light_shape(int shellModel, int* outShape, float* outAspect) {
+    /* Physically matching emitter shape & aspect ratio for each 3D module */
+    switch (shellModel) {
+        case SHELL_VLITE:
+            if (outShape)  *outShape  = SHAPE_VLITE_CURVED;
+            if (outAspect) *outAspect = 2.65f;
+            break;
+        case SHELL_TRILOBYTE:
+            if (outShape)  *outShape  = SHAPE_OVAL;
+            if (outAspect) *outAspect = 1.45f;
+            break;
+        case SHELL_HELSTAR6:
+        case SHELL_MANTA:
+        case SHELL_MS2000:
+            if (outShape)  *outShape  = SHAPE_ROUND;
+            if (outAspect) *outAspect = 1.00f;
+            break;
+        default:
+            /* SHELL_NONE (Light Only): keep caller's custom shape & aspect */
+            break;
+    }
+}
+
+static float get_shell_surface_nudge(int shellModel, int chIdx) {
+    /* Calibrated surface seating offset along helmet outward normal (+Y):
+     *   - CH_IR crown anchor sits -1.2mm into the dome (flush for wider crown modules).
+     *     Thin V-Lite gets +0.5mm lift on crown so its silicone strip never sinks.
+     *   - CH_VIS1/2 flank anchor sits at 0.0mm for narrow curved V-Lite.
+     *     Wider crown-style strobes (HEL-STAR 6, Manta, Trilobyte, MS-2000) get -1.0mm
+     *     inward seating on flanks so their curved Velcro baseplates hug flush with 0 gap. */
+    if (chIdx == CH_IR) {
+        if (shellModel == SHELL_VLITE) return 0.0005f;
+        return 0.0f;
+    } else {
+        if (shellModel == SHELL_HELSTAR6 || shellModel == SHELL_MANTA ||
+            shellModel == SHELL_TRILOBYTE || shellModel == SHELL_MS2000) {
+            return -0.0010f;
+        }
+        return 0.0f;
+    }
+}
+
+static void init_light_profile_vis_default(StrobeLightProfile* lp, bool enabled) {
+    memset(lp, 0, sizeof(*lp));
+    lp->enabled           = enabled;
+    lp->pattern           = PATTERN_STEADY;
+    lp->syncMode          = SYNC_INDEPENDENT;
+    lp->freqHz            = 0.80f;
+    lp->dutyPct           = 18.0f;
+    lp->afterglowPct      = 24.0f;
+    lp->colorR            = 95;
+    lp->colorG            = 255;
+    lp->colorB            = 115;
+    lp->coreIntensityPct  = 105.0f;
+    lp->glowIntensityPct  = 34.0f;
+    lp->flareIntensityPct = 5.0f;
+    lp->coreSize          = 0.56f;
+    lp->glowSize          = 0.48f;
+    lp->masterBrightPct   = 55.0f;
+}
+
+static void init_light_profile_ir_default(StrobeLightProfile* lp, bool enabled) {
+    memset(lp, 0, sizeof(*lp));
+    lp->enabled           = enabled;
+    lp->pattern           = PATTERN_DOUBLE_PULSE;
+    lp->syncMode          = SYNC_INDEPENDENT;
+    lp->freqHz            = 0.68f;
+    lp->dutyPct           = 11.0f;
+    lp->afterglowPct      = 42.0f;
+    lp->colorR            = 218;
+    lp->colorG            = 246;
+    lp->colorB            = 255;
+    lp->coreIntensityPct  = 175.0f;
+    lp->glowIntensityPct  = 88.0f;
+    lp->flareIntensityPct = 48.0f;
+    lp->coreSize          = 0.72f;
+    lp->glowSize          = 0.78f;
+    lp->masterBrightPct   = 95.0f;
+}
+
+static void sync_ir_legacy_from_nvg(StrobeChannel* ir) {
+    if (!ir) return;
+    const StrobeLightProfile* nvg = &ir->envProf[STROBE_ENV_NIGHT_NVG];
+    ir->pattern           = nvg->pattern;
+    ir->syncMode          = nvg->syncMode;
+    ir->freqHz            = nvg->freqHz;
+    ir->dutyPct           = nvg->dutyPct;
+    ir->afterglowPct      = nvg->afterglowPct;
+    ir->colorR            = nvg->colorR;
+    ir->colorG            = nvg->colorG;
+    ir->colorB            = nvg->colorB;
+    ir->coreIntensityPct  = nvg->coreIntensityPct;
+    ir->glowIntensityPct  = nvg->glowIntensityPct;
+    ir->flareIntensityPct = nvg->flareIntensityPct;
+    ir->coreSize          = nvg->coreSize;
+    ir->glowSize          = nvg->glowSize;
+    ir->masterBrightPct   = nvg->masterBrightPct;
+    bool d = ir->envProf[STROBE_ENV_DAY].enabled;
+    bool n = ir->envProf[STROBE_ENV_NIGHT_NO_NVG].enabled;
+    bool g = ir->envProf[STROBE_ENV_NIGHT_NVG].enabled;
+    if (!d && !n && !g)      ir->condMode = COND_SHELL_ONLY;
+    else if (!d && !n && g)  ir->condMode = COND_NIGHT_NVG;
+    else if (d && !n && !g)  ir->condMode = COND_DAY_ONLY;
+    else if (!d && n && g)   ir->condMode = COND_NIGHT_ONLY;
+    else                     ir->condMode = COND_ALWAYS;
+}
+
+static void copy_channel_to_light_profile(const StrobeChannel* c, StrobeLightProfile* out) {
+    memset(out, 0, sizeof(*out));
+    if (!c) return;
+    out->enabled           = c->enabled;
+    out->pattern           = c->pattern;
+    out->syncMode          = c->syncMode;
+    out->freqHz            = c->freqHz;
+    out->dutyPct           = c->dutyPct;
+    out->afterglowPct      = c->afterglowPct;
+    out->colorR            = c->colorR;
+    out->colorG            = c->colorG;
+    out->colorB            = c->colorB;
+    out->coreIntensityPct  = c->coreIntensityPct;
+    out->glowIntensityPct  = c->glowIntensityPct;
+    out->flareIntensityPct = c->flareIntensityPct;
+    out->coreSize          = c->coreSize;
+    out->glowSize          = c->glowSize;
+    out->masterBrightPct   = c->masterBrightPct;
 }
 
 static void init_channel_defaults(int ch) {
@@ -831,25 +1164,16 @@ static void init_channel_defaults(int ch) {
     c->syncMode = SYNC_INDEPENDENT;
 
     if (ch == CH_IR) {
-        /* Authentic Gen-3 White Phosphor Hel-Star 6 IR Strobe */
+        /* Multi-spectrum Helmet Crown Strobe (Day / Night NVG Off / Night NVG On profiles) */
         c->enabled           = true;
         c->condMode          = COND_NIGHT_NVG;
         c->shape             = SHAPE_ROUND;
         c->shapeAspect       = 2.20f;
         c->shapeAngleDeg     = 0.0f;
-        c->pattern           = PATTERN_DOUBLE_PULSE;
-        c->freqHz            = 0.68f;
-        c->dutyPct           = 11.0f;
-        c->afterglowPct      = 42.0f;
-        c->colorR            = 218;
-        c->colorG            = 246;
-        c->colorB            = 255;
-        c->coreIntensityPct  = 175.0f;
-        c->glowIntensityPct  = 88.0f;
-        c->flareIntensityPct = 48.0f;
-        c->coreSize          = 0.72f;
-        c->glowSize          = 0.78f;
-        c->masterBrightPct   = 95.0f;
+        init_light_profile_vis_default(&c->envProf[STROBE_ENV_DAY],          false);
+        init_light_profile_vis_default(&c->envProf[STROBE_ENV_NIGHT_NO_NVG], false);
+        init_light_profile_ir_default (&c->envProf[STROBE_ENV_NIGHT_NVG],    true);
+        sync_ir_legacy_from_nvg(c);
         c->shellModel        = SHELL_HELSTAR6;
         c->shellScale        = get_default_shell_scale(SHELL_HELSTAR6);
         c->shellYawDeg       = 0.0f;
@@ -859,7 +1183,7 @@ static void init_channel_defaults(int ch) {
         c->shellColorG       = 118;
         c->shellColorB       = 96;
     } else if (ch == CH_VIS1) {
-        /* Visible #1: Rear-side V-Lite Tactical Green (Day & Night, Steady default) */
+        /* Visible #1: Rear-side V-Lite Tactical Green (Night-ops subdued low-signature default) */
         c->enabled           = true;
         c->condMode          = COND_ALWAYS;
         c->shape             = SHAPE_VLITE_BAR;
@@ -872,12 +1196,12 @@ static void init_channel_defaults(int ch) {
         c->colorR            = 95;
         c->colorG            = 255;
         c->colorB            = 115;
-        c->coreIntensityPct  = 190.0f;
-        c->glowIntensityPct  = 92.0f;
-        c->flareIntensityPct = 16.0f;
-        c->coreSize          = 0.64f;
-        c->glowSize          = 0.62f;
-        c->masterBrightPct   = 95.0f;
+        c->coreIntensityPct  = 105.0f;
+        c->glowIntensityPct  = 34.0f;
+        c->flareIntensityPct = 5.0f;
+        c->coreSize          = 0.56f;
+        c->glowSize          = 0.48f;
+        c->masterBrightPct   = 55.0f;
         c->shellModel        = SHELL_VLITE;
         c->shellScale        = get_default_shell_scale(SHELL_VLITE);
         c->shellYawDeg       = 0.0f;
@@ -887,25 +1211,25 @@ static void init_channel_defaults(int ch) {
         c->shellColorG       = 136;
         c->shellColorB       = 112;
     } else {
-        /* Visible #2: Opposite rear-side V-Lite Tactical Blue (auto-mounted on 2-slot helmets) */
+        /* Visible #2: Opposite rear-side V-Lite — identical default color & behavior to Visible #1 */
         c->enabled           = true;
         c->condMode          = COND_ALWAYS;
         c->shape             = SHAPE_VLITE_BAR;
         c->shapeAspect       = 2.65f;
         c->shapeAngleDeg     = 0.0f;
-        c->pattern           = PATTERN_SINGLE_BLINK;
-        c->freqHz            = 0.75f;
-        c->dutyPct           = 16.0f;
+        c->pattern           = PATTERN_STEADY;
+        c->freqHz            = 0.80f;
+        c->dutyPct           = 18.0f;
         c->afterglowPct      = 24.0f;
-        c->colorR            = 65;
-        c->colorG            = 165;
-        c->colorB            = 255;
-        c->coreIntensityPct  = 185.0f;
-        c->glowIntensityPct  = 90.0f;
-        c->flareIntensityPct = 16.0f;
-        c->coreSize          = 0.64f;
-        c->glowSize          = 0.62f;
-        c->masterBrightPct   = 95.0f;
+        c->colorR            = 95;
+        c->colorG            = 255;
+        c->colorB            = 115;
+        c->coreIntensityPct  = 105.0f;
+        c->glowIntensityPct  = 34.0f;
+        c->flareIntensityPct = 5.0f;
+        c->coreSize          = 0.56f;
+        c->glowSize          = 0.48f;
+        c->masterBrightPct   = 55.0f;
         c->shellModel        = SHELL_VLITE;
         c->shellScale        = get_default_shell_scale(SHELL_VLITE);
         c->shellYawDeg       = 0.0f;
@@ -931,17 +1255,123 @@ static ModelOffsetOverride* find_model_override(int ch, const char* baseName) {
     return NULL;
 }
 
+static ModelOffsetOverride* find_model_override_ex(int ch, const char* skinKey, const char* baseKhm) {
+    ModelOffsetOverride* ov = find_model_override(ch, skinKey);
+    if (ov) return ov;
+    if (baseKhm && baseKhm[0] && (!skinKey || _stricmp(skinKey, baseKhm) != 0)) {
+        return find_model_override(ch, baseKhm);
+    }
+    return NULL;
+}
+
+static void init_resolved_phys_from_channel(const StrobeChannel* c, ResolvedPhysicalModule* out) {
+    memset(out, 0, sizeof(*out));
+    if (!c) return;
+    out->shellModel    = c->shellModel;
+    out->shellScale    = c->shellScale;
+    out->shellYawDeg   = c->shellYawDeg;
+    out->shellPitchDeg = c->shellPitchDeg;
+    out->shellRollDeg  = c->shellRollDeg;
+    out->shellColorR   = c->shellColorR;
+    out->shellColorG   = c->shellColorG;
+    out->shellColorB   = c->shellColorB;
+    out->shape         = c->shape;
+    out->shapeAspect   = c->shapeAspect;
+    out->shapeAngleDeg = c->shapeAngleDeg;
+    out->upCm          = c->offsetUpCm;
+    out->sideCm        = c->offsetSideCm;
+    out->fwdCm         = c->offsetFwdCm;
+    out->skinHasShell  = false;
+}
+
+static void resolve_physical_module(int ch, const char* skinKey, const char* baseKhm,
+                                    ResolvedPhysicalModule* out) {
+    if (ch < 0 || ch >= CH_COUNT) {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    init_resolved_phys_from_channel(&g_ch[ch], out);
+    const ModelOffsetOverride* ov = find_model_override_ex(ch, skinKey, baseKhm);
+    if (!ov) return;
+
+    if (ov->hasShell) {
+        out->shellModel    = clampi(ov->shellModel, 0, SHELL_COUNT - 1);
+        out->shellScale    = clampf(ov->shellScale, 0.50f, 2.00f);
+        out->shellYawDeg   = clampf(ov->shellYawDeg, -180.0f, 180.0f);
+        out->shellPitchDeg = clampf(ov->shellPitchDeg, -90.0f, 90.0f);
+        out->shellRollDeg  = clampf(ov->shellRollDeg, -90.0f, 90.0f);
+        out->shellColorR   = clampi(ov->shellColorR, 0, 255);
+        out->shellColorG   = clampi(ov->shellColorG, 0, 255);
+        out->shellColorB   = clampi(ov->shellColorB, 0, 255);
+        out->shape         = clampi(ov->shape, 0, SHAPE_COUNT - 1);
+        out->shapeAspect   = clampf(ov->shapeAspect, 1.0f, 4.5f);
+        out->shapeAngleDeg = clampf(ov->shapeAngleDeg, -90.0f, 90.0f);
+        out->upCm          = clampf(ov->upCm,   -15.0f, 15.0f);
+        out->sideCm        = clampf(ov->sideCm, -15.0f, 15.0f);
+        out->fwdCm         = clampf(ov->fwdCm,  -15.0f, 15.0f);
+        out->skinHasShell  = true;
+    } else {
+        /* Backwards-compatible legacy offset-only entry adds onto global offset */
+        out->upCm   = clampf(out->upCm   + ov->upCm,   -15.0f, 15.0f);
+        out->sideCm = clampf(out->sideCm + ov->sideCm, -15.0f, 15.0f);
+        out->fwdCm  = clampf(out->fwdCm  + ov->fwdCm,  -15.0f, 15.0f);
+    }
+}
+
 static void set_model_override(int ch, const char* baseName, float upCm, float sideCm, float fwdCm) {
     if (ch < 0 || ch >= CH_COUNT || !baseName || !baseName[0]) return;
     ModelOffsetOverride* ov = find_model_override(ch, baseName);
     if (!ov) {
         if (g_modelOverrideCount[ch] >= MAX_MODEL_OVERRIDES) return;
         ov = &g_modelOverrides[ch][g_modelOverrideCount[ch]++];
+        memset(ov, 0, sizeof(*ov));
         snprintf(ov->baseName, sizeof(ov->baseName), "%s", baseName);
+        ov->hasShell      = false;
+        ov->shellModel    = g_ch[ch].shellModel;
+        ov->shellScale    = g_ch[ch].shellScale;
+        ov->shellYawDeg   = g_ch[ch].shellYawDeg;
+        ov->shellPitchDeg = g_ch[ch].shellPitchDeg;
+        ov->shellRollDeg  = g_ch[ch].shellRollDeg;
+        ov->shellColorR   = g_ch[ch].shellColorR;
+        ov->shellColorG   = g_ch[ch].shellColorG;
+        ov->shellColorB   = g_ch[ch].shellColorB;
+        ov->shape         = g_ch[ch].shape;
+        ov->shapeAspect   = g_ch[ch].shapeAspect;
+        ov->shapeAngleDeg = g_ch[ch].shapeAngleDeg;
     }
     ov->upCm   = clampf(upCm,   -15.0f, 15.0f);
     ov->sideCm = clampf(sideCm, -15.0f, 15.0f);
     ov->fwdCm  = clampf(fwdCm,  -15.0f, 15.0f);
+}
+
+static void set_skin_shell_override(int ch, const char* skinKey, const ResolvedPhysicalModule* phys) {
+    if (ch < 0 || ch >= CH_COUNT || !skinKey || !skinKey[0] || !phys) return;
+    ModelOffsetOverride* ov = find_model_override(ch, skinKey);
+    if (!ov) {
+        if (g_modelOverrideCount[ch] >= MAX_MODEL_OVERRIDES) return;
+        ov = &g_modelOverrides[ch][g_modelOverrideCount[ch]++];
+        memset(ov, 0, sizeof(*ov));
+        snprintf(ov->baseName, sizeof(ov->baseName), "%s", skinKey);
+    }
+    ov->hasShell      = true;
+    ov->upCm          = clampf(phys->upCm,          -15.0f,  15.0f);
+    ov->sideCm        = clampf(phys->sideCm,        -15.0f,  15.0f);
+    ov->fwdCm         = clampf(phys->fwdCm,         -15.0f,  15.0f);
+    ov->shellModel    = clampi(phys->shellModel,     0,      SHELL_COUNT - 1);
+    ov->shellScale    = clampf(phys->shellScale,     0.50f,  2.00f);
+    ov->shellYawDeg   = clampf(phys->shellYawDeg,  -180.0f, 180.0f);
+    ov->shellPitchDeg = clampf(phys->shellPitchDeg, -90.0f,  90.0f);
+    ov->shellRollDeg  = clampf(phys->shellRollDeg,  -90.0f,  90.0f);
+    ov->shellColorR   = clampi(phys->shellColorR,    0,      255);
+    ov->shellColorG   = clampi(phys->shellColorG,    0,      255);
+    ov->shellColorB   = clampi(phys->shellColorB,    0,      255);
+    ov->shape         = clampi(phys->shape,          0,      SHAPE_COUNT - 1);
+    ov->shapeAspect   = clampf(phys->shapeAspect,    1.0f,   4.5f);
+    ov->shapeAngleDeg = clampf(phys->shapeAngleDeg, -90.0f,  90.0f);
+}
+
+static int count_total_skin_overrides(void) {
+    return g_modelOverrideCount[0] + g_modelOverrideCount[1] + g_modelOverrideCount[2];
 }
 
 static void remove_model_override(int ch, const char* baseName) {
@@ -1039,34 +1469,74 @@ static void write_ini_int(const wchar_t* sec, const wchar_t* key, int val) {
 static void save_model_overrides_section(int ch, const wchar_t* secName) {
     WritePrivateProfileStringW(secName, NULL, NULL, g_iniPath);
     for (int i = 0; i < g_modelOverrideCount[ch]; ++i) {
-        wchar_t wKey[128], wVal[96];
-        MultiByteToWideChar(CP_UTF8, 0, g_modelOverrides[ch][i].baseName, -1, wKey, 128);
-        swprintf(wVal, 96, L"%.2f,%.2f,%.2f",
-                 g_modelOverrides[ch][i].upCm,
-                 g_modelOverrides[ch][i].sideCm,
-                 g_modelOverrides[ch][i].fwdCm);
+        const ModelOffsetOverride* ov = &g_modelOverrides[ch][i];
+        wchar_t wKey[160], wVal[256];
+        MultiByteToWideChar(CP_UTF8, 0, ov->baseName, -1, wKey, 160);
+        if (ov->hasShell) {
+            swprintf(wVal, 256, L"%.2f,%.2f,%.2f,%d,%.2f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%.2f,%.1f",
+                     ov->upCm, ov->sideCm, ov->fwdCm,
+                     ov->shellModel, ov->shellScale,
+                     ov->shellYawDeg, ov->shellPitchDeg, ov->shellRollDeg,
+                     ov->shellColorR, ov->shellColorG, ov->shellColorB,
+                     ov->shape, ov->shapeAspect, ov->shapeAngleDeg);
+        } else {
+            swprintf(wVal, 256, L"%.2f,%.2f,%.2f",
+                     ov->upCm, ov->sideCm, ov->fwdCm);
+        }
         WritePrivateProfileStringW(secName, wKey, wVal, g_iniPath);
     }
 }
 
 static void load_model_overrides_section(int ch, const wchar_t* secName) {
     g_modelOverrideCount[ch] = 0;
-    wchar_t secBuf[8192];
+    wchar_t secBuf[16384];
     DWORD len = GetPrivateProfileSectionW(secName, secBuf, (DWORD)(sizeof(secBuf) / sizeof(secBuf[0])), g_iniPath);
     if (len == 0) return;
     const wchar_t* p = secBuf;
     while (*p && g_modelOverrideCount[ch] < MAX_MODEL_OVERRIDES) {
         const wchar_t* eq = wcschr(p, L'=');
         if (eq && eq > p) {
-            wchar_t wKey[128];
+            wchar_t wKey[160];
             size_t klen = (size_t)(eq - p);
-            if (klen >= 127) klen = 127;
+            if (klen >= 159) klen = 159;
             memcpy(wKey, p, klen * sizeof(wchar_t));
             wKey[klen] = L'\0';
-            char keyUtf8[96];
+            char keyUtf8[128];
             WideCharToMultiByte(CP_UTF8, 0, wKey, -1, keyUtf8, sizeof(keyUtf8), NULL, NULL);
             float u = 0.0f, s = 0.0f, f = 0.0f;
-            if (swscanf(eq + 1, L"%f,%f,%f", &u, &s, &f) == 3) {
+            int sm = 0, cr = 132, cg = 118, cb = 96;
+            float sc = 1.0f, yw = 0.0f, pt = 0.0f, rl = 0.0f;
+            int sh = g_ch[ch].shape;
+            float asp = g_ch[ch].shapeAspect, ang = 0.0f;
+            int parsed = swscanf(eq + 1, L"%f,%f,%f,%d,%f,%f,%f,%f,%d,%d,%d,%d,%f,%f",
+                                 &u, &s, &f, &sm, &sc, &yw, &pt, &rl, &cr, &cg, &cb, &sh, &asp, &ang);
+            if (parsed >= 11) {
+                ResolvedPhysicalModule phys;
+                memset(&phys, 0, sizeof(phys));
+                phys.upCm          = u;
+                phys.sideCm        = s;
+                phys.fwdCm         = f;
+                phys.shellModel    = sm;
+                phys.shellScale    = sc;
+                phys.shellYawDeg   = yw;
+                phys.shellPitchDeg = pt;
+                phys.shellRollDeg  = rl;
+                phys.shellColorR   = cr;
+                phys.shellColorG   = cg;
+                phys.shellColorB   = cb;
+                if (parsed >= 14) {
+                    phys.shape         = sh;
+                    phys.shapeAspect   = asp;
+                    phys.shapeAngleDeg = ang;
+                } else {
+                    phys.shape         = g_ch[ch].shape;
+                    phys.shapeAspect   = g_ch[ch].shapeAspect;
+                    phys.shapeAngleDeg = 0.0f;
+                    get_default_shell_light_shape(sm, &phys.shape, &phys.shapeAspect);
+                }
+                phys.skinHasShell  = true;
+                set_skin_shell_override(ch, keyUtf8, &phys);
+            } else if (parsed >= 3) {
                 set_model_override(ch, keyUtf8, u, s, f);
             }
         }
@@ -1140,6 +1610,48 @@ static void load_channel_struct_ini(StrobeChannel* c, const wchar_t* sec) {
     c->shellColorB       = clampi((int)GetPrivateProfileIntW(sec, L"shell_color_b", c->shellColorB, g_iniPath), 0, 255);
 }
 
+static const wchar_t* const k_envIniSuffix[STROBE_ENV_COUNT] = {
+    L"Day",
+    L"NightNoNvg",
+    L"NightNvg"
+};
+
+static void save_light_profile_ini(const StrobeLightProfile* lp, const wchar_t* sec) {
+    write_ini_int(sec, L"enabled",             lp->enabled ? 1 : 0);
+    write_ini_int(sec, L"pattern",             lp->pattern);
+    write_ini_int(sec, L"sync_mode",           lp->syncMode);
+    write_ini_int(sec, L"freq_hz_x100",        (int)lroundf(lp->freqHz * 100.0f));
+    write_ini_int(sec, L"duty_pct",            (int)lroundf(lp->dutyPct));
+    write_ini_int(sec, L"afterglow_pct",       (int)lroundf(lp->afterglowPct));
+    write_ini_int(sec, L"color_r",             lp->colorR);
+    write_ini_int(sec, L"color_g",             lp->colorG);
+    write_ini_int(sec, L"color_b",             lp->colorB);
+    write_ini_int(sec, L"core_intensity_pct",  (int)lroundf(lp->coreIntensityPct));
+    write_ini_int(sec, L"glow_intensity_pct",  (int)lroundf(lp->glowIntensityPct));
+    write_ini_int(sec, L"flare_intensity_pct", (int)lroundf(lp->flareIntensityPct));
+    write_ini_int(sec, L"core_size_x100",      (int)lroundf(lp->coreSize * 100.0f));
+    write_ini_int(sec, L"glow_size_x100",      (int)lroundf(lp->glowSize * 100.0f));
+    write_ini_int(sec, L"master_bright_pct",   (int)lroundf(lp->masterBrightPct));
+}
+
+static void load_light_profile_ini(StrobeLightProfile* lp, const wchar_t* sec) {
+    lp->enabled           = GetPrivateProfileIntW(sec, L"enabled", lp->enabled ? 1 : 0, g_iniPath) != 0;
+    lp->pattern           = clampi((int)GetPrivateProfileIntW(sec, L"pattern", lp->pattern, g_iniPath), 0, PATTERN_COUNT - 1);
+    lp->syncMode          = clampi((int)GetPrivateProfileIntW(sec, L"sync_mode", lp->syncMode, g_iniPath), 0, SYNC_MODE_COUNT - 1);
+    lp->freqHz            = clampf((float)(int)GetPrivateProfileIntW(sec, L"freq_hz_x100", (int)lroundf(lp->freqHz * 100.0f), g_iniPath) / 100.0f, 0.20f, 5.00f);
+    lp->dutyPct           = clampf((float)(int)GetPrivateProfileIntW(sec, L"duty_pct", (int)lroundf(lp->dutyPct), g_iniPath), 5.0f, 80.0f);
+    lp->afterglowPct      = clampf((float)(int)GetPrivateProfileIntW(sec, L"afterglow_pct", (int)lroundf(lp->afterglowPct), g_iniPath), 0.0f, 100.0f);
+    lp->colorR            = clampi((int)GetPrivateProfileIntW(sec, L"color_r", lp->colorR, g_iniPath), 0, 255);
+    lp->colorG            = clampi((int)GetPrivateProfileIntW(sec, L"color_g", lp->colorG, g_iniPath), 0, 255);
+    lp->colorB            = clampi((int)GetPrivateProfileIntW(sec, L"color_b", lp->colorB, g_iniPath), 0, 255);
+    lp->coreIntensityPct  = clampf((float)(int)GetPrivateProfileIntW(sec, L"core_intensity_pct", (int)lroundf(lp->coreIntensityPct), g_iniPath), 0.0f, 300.0f);
+    lp->glowIntensityPct  = clampf((float)(int)GetPrivateProfileIntW(sec, L"glow_intensity_pct", (int)lroundf(lp->glowIntensityPct), g_iniPath), 0.0f, 300.0f);
+    lp->flareIntensityPct = clampf((float)(int)GetPrivateProfileIntW(sec, L"flare_intensity_pct", (int)lroundf(lp->flareIntensityPct), g_iniPath), 0.0f, 250.0f);
+    lp->coreSize          = clampf((float)(int)GetPrivateProfileIntW(sec, L"core_size_x100", (int)lroundf(lp->coreSize * 100.0f), g_iniPath) / 100.0f, 0.30f, 3.00f);
+    lp->glowSize          = clampf((float)(int)GetPrivateProfileIntW(sec, L"glow_size_x100", (int)lroundf(lp->glowSize * 100.0f), g_iniPath) / 100.0f, 0.30f, 3.00f);
+    lp->masterBrightPct   = clampf((float)(int)GetPrivateProfileIntW(sec, L"master_bright_pct", (int)lroundf(lp->masterBrightPct), g_iniPath), 10.0f, 250.0f);
+}
+
 static bool unit_profile_has_any_override(const UnitProfile* up) {
     if (!up) return false;
     if (up->chMask != 0x07u || up->visSlotPolicy >= 0) return true;
@@ -1170,8 +1682,22 @@ static void save_unit_profiles_ini(void) {
             swprintf(wSec, 128, L"Unit_%ls_%ls", wName, k_chSuffix[c]);
             if (up->chCustom[c]) {
                 save_channel_struct_ini(&up->chCfg[c], wSec);
+                if (c == CH_IR) {
+                    for (int e = 0; e < STROBE_ENV_COUNT; ++e) {
+                        wchar_t eSec[144];
+                        swprintf(eSec, 144, L"Unit_%ls_IR_%ls", wName, k_envIniSuffix[e]);
+                        save_light_profile_ini(&up->chCfg[CH_IR].envProf[e], eSec);
+                    }
+                }
             } else {
                 WritePrivateProfileStringW(wSec, NULL, NULL, g_iniPath);
+                if (c == CH_IR) {
+                    for (int e = 0; e < STROBE_ENV_COUNT; ++e) {
+                        wchar_t eSec[144];
+                        swprintf(eSec, 144, L"Unit_%ls_IR_%ls", wName, k_envIniSuffix[e]);
+                        WritePrivateProfileStringW(eSec, NULL, NULL, g_iniPath);
+                    }
+                }
             }
             swprintf(wSec, 128, L"Unit_%ls_Meta", wName);
         }
@@ -1206,6 +1732,22 @@ static void load_unit_profiles_ini(void) {
                 wchar_t cSec[128];
                 swprintf(cSec, 128, L"Unit_%ls_%ls", wName, k_chSuffix[c]);
                 load_channel_struct_ini(&up->chCfg[c], cSec);
+                if (c == CH_IR) {
+                    /* Seed Night NVG from unit's legacy IR section, then load all 3 env overrides */
+                    StrobeLightProfile* nvg = &up->chCfg[CH_IR].envProf[STROBE_ENV_NIGHT_NVG];
+                    copy_channel_to_light_profile(&up->chCfg[CH_IR], nvg);
+                    nvg->enabled = (up->chCfg[CH_IR].condMode != COND_DAY_ONLY && up->chCfg[CH_IR].condMode != COND_SHELL_ONLY);
+                    up->chCfg[CH_IR].envProf[STROBE_ENV_DAY].enabled =
+                        (up->chCfg[CH_IR].condMode == COND_ALWAYS || up->chCfg[CH_IR].condMode == COND_DAY_ONLY);
+                    up->chCfg[CH_IR].envProf[STROBE_ENV_NIGHT_NO_NVG].enabled =
+                        (up->chCfg[CH_IR].condMode == COND_ALWAYS || up->chCfg[CH_IR].condMode == COND_NIGHT_ONLY);
+                    for (int e = 0; e < STROBE_ENV_COUNT; ++e) {
+                        wchar_t eSec[144];
+                        swprintf(eSec, 144, L"Unit_%ls_IR_%ls", wName, k_envIniSuffix[e]);
+                        load_light_profile_ini(&up->chCfg[CH_IR].envProf[e], eSec);
+                    }
+                    sync_ir_legacy_from_nvg(&up->chCfg[CH_IR]);
+                }
             }
         }
     }
@@ -1213,6 +1755,7 @@ static void load_unit_profiles_ini(void) {
 
 static void save_settings_ini(void) {
     if (g_iniPath[0] == L'\0') return;
+    sync_ir_legacy_from_nvg(&g_ch[CH_IR]);
     const StrobeChannel* ir = &g_ch[CH_IR];
 
     /* Backwards-compatible IR & Shared sections */
@@ -1265,6 +1808,10 @@ static void save_settings_ini(void) {
     write_ini_int(L"Shell",   L"shell_color_r",       ir->shellColorR);
     write_ini_int(L"Shell",   L"shell_color_g",       ir->shellColorG);
     write_ini_int(L"Shell",   L"shell_color_b",       ir->shellColorB);
+
+    save_light_profile_ini(&ir->envProf[STROBE_ENV_DAY],          L"Strobe_Env_Day");
+    save_light_profile_ini(&ir->envProf[STROBE_ENV_NIGHT_NO_NVG], L"Strobe_Env_NightNoNvg");
+    save_light_profile_ini(&ir->envProf[STROBE_ENV_NIGHT_NVG],    L"Strobe_Env_NightNvg");
 
     save_channel_struct_ini(&g_ch[CH_VIS1], L"Visible1");
     save_channel_struct_ini(&g_ch[CH_VIS2], L"Visible2");
@@ -1340,6 +1887,16 @@ static void load_settings_ini(void) {
     ir->shellColorG       = clampi((int)GetPrivateProfileIntW(L"Shell", L"shell_color_g",    ir->shellColorG, g_iniPath), 0, 255);
     ir->shellColorB       = clampi((int)GetPrivateProfileIntW(L"Shell", L"shell_color_b",    ir->shellColorB, g_iniPath), 0, 255);
 
+    /* Seed 3-environment profiles from legacy [Strobe]/[Visuals]/ir_cond_mode, then load explicit sections */
+    copy_channel_to_light_profile(ir, &ir->envProf[STROBE_ENV_NIGHT_NVG]);
+    ir->envProf[STROBE_ENV_DAY].enabled          = (ir->condMode == COND_ALWAYS || ir->condMode == COND_DAY_ONLY);
+    ir->envProf[STROBE_ENV_NIGHT_NO_NVG].enabled = (ir->condMode == COND_ALWAYS || ir->condMode == COND_NIGHT_ONLY);
+    ir->envProf[STROBE_ENV_NIGHT_NVG].enabled    = (ir->condMode != COND_DAY_ONLY && ir->condMode != COND_SHELL_ONLY);
+    load_light_profile_ini(&ir->envProf[STROBE_ENV_DAY],          L"Strobe_Env_Day");
+    load_light_profile_ini(&ir->envProf[STROBE_ENV_NIGHT_NO_NVG], L"Strobe_Env_NightNoNvg");
+    load_light_profile_ini(&ir->envProf[STROBE_ENV_NIGHT_NVG],    L"Strobe_Env_NightNvg");
+    sync_ir_legacy_from_nvg(ir);
+
     load_channel_struct_ini(&g_ch[CH_VIS1], L"Visible1");
     load_channel_struct_ini(&g_ch[CH_VIS2], L"Visible2");
 
@@ -1368,6 +1925,7 @@ static void reset_all_defaults(void) {
     g_missionIrOn         = true;
     g_missionVisOn        = false;
     g_unitProfileCount    = 0;
+    for (int ch = 0; ch < CH_COUNT; ++ch) g_modelOverrideCount[ch] = 0;
     save_settings_ini();
 }
 
@@ -2521,6 +3079,18 @@ static bool init_gl_resources(void) {
     LOAD_GL(BindFramebuffer,       glBindFramebuffer);
     #undef LOAD_GL
 
+    /* Optional OpenGL 3.1+ procs for live DK2 UBO scene lighting & shadow-map integration */
+    #define LOAD_GL_OPT(field, sym) \
+        g_gl.field = (PFN_##sym)(void*)wglGetProcAddress(#sym)
+    LOAD_GL_OPT(Uniform1i,               glUniform1i);
+    LOAD_GL_OPT(GetUniformiv,            glGetUniformiv);
+    LOAD_GL_OPT(GetUniformBlockIndex,    glGetUniformBlockIndex);
+    LOAD_GL_OPT(UniformBlockBinding,     glUniformBlockBinding);
+    LOAD_GL_OPT(GetActiveUniformBlockiv, glGetActiveUniformBlockiv);
+    LOAD_GL_OPT(GetIntegeri_v,           glGetIntegeri_v);
+    LOAD_GL_OPT(ActiveTexture,           glActiveTexture);
+    #undef LOAD_GL_OPT
+
     GLuint vs = g_gl.CreateShader(GL_VERTEX_SHADER);
     GLuint fs = g_gl.CreateShader(GL_FRAGMENT_SHADER);
     g_gl.ShaderSource(vs, 1, &k_strobeVertSrc, NULL);
@@ -2591,22 +3161,31 @@ static bool init_gl_resources(void) {
             g_gl.AttachShader(sp, sfs);
             g_gl.BindAttribLocation(sp, 0, "inPos");
             g_gl.BindAttribLocation(sp, 1, "inNorm");
-            g_gl.BindAttribLocation(sp, 2, "inMatGlow");
+            g_gl.BindAttribLocation(sp, 2, "inMatGlowAo");
             g_gl.LinkProgram(sp);
             g_gl.GetProgramiv(sp, GL_LINK_STATUS, &slink);
             if (slink) {
-                g_gl.shellProg      = sp;
-                g_gl.uShellView     = g_gl.GetUniformLocation(sp, "uView");
-                g_gl.uShellProj     = g_gl.GetUniformLocation(sp, "uProj");
-                g_gl.uShellOrigin   = g_gl.GetUniformLocation(sp, "uOrigin");
-                g_gl.uShellAxisX    = g_gl.GetUniformLocation(sp, "uAxisX");
-                g_gl.uShellAxisY    = g_gl.GetUniformLocation(sp, "uAxisY");
-                g_gl.uShellAxisZ    = g_gl.GetUniformLocation(sp, "uAxisZ");
-                g_gl.uShellScale    = g_gl.GetUniformLocation(sp, "uScale");
-                g_gl.uShellCamPos   = g_gl.GetUniformLocation(sp, "uCamPos");
-                g_gl.uShellBodyCol  = g_gl.GetUniformLocation(sp, "uBodyColor");
-                g_gl.uShellLightCol = g_gl.GetUniformLocation(sp, "uLightColor");
-                g_gl.uShellParams   = g_gl.GetUniformLocation(sp, "uShellParams");
+                g_gl.shellProg             = sp;
+                g_gl.uShellView            = g_gl.GetUniformLocation(sp, "uView");
+                g_gl.uShellProj            = g_gl.GetUniformLocation(sp, "uProj");
+                g_gl.uShellOrigin          = g_gl.GetUniformLocation(sp, "uOrigin");
+                g_gl.uShellAxisX           = g_gl.GetUniformLocation(sp, "uAxisX");
+                g_gl.uShellAxisY           = g_gl.GetUniformLocation(sp, "uAxisY");
+                g_gl.uShellAxisZ           = g_gl.GetUniformLocation(sp, "uAxisZ");
+                g_gl.uShellScale           = g_gl.GetUniformLocation(sp, "uScale");
+                g_gl.uShellCamPos          = g_gl.GetUniformLocation(sp, "uCamPos");
+                g_gl.uShellBodyCol         = g_gl.GetUniformLocation(sp, "uBodyColor");
+                g_gl.uShellLightCol        = g_gl.GetUniformLocation(sp, "uLightColor");
+                g_gl.uShellParams          = g_gl.GetUniformLocation(sp, "uShellParams");
+                g_gl.uShellSceneFlags      = g_gl.GetUniformLocation(sp, "uSceneFlags");
+                g_gl.uShellShadowMap       = g_gl.GetUniformLocation(sp, "uShadowMap");
+                g_gl.shellUniformsBlockIdx = g_gl.GetUniformBlockIndex
+                                                 ? g_gl.GetUniformBlockIndex(sp, "uniforms")
+                                                 : GL_INVALID_INDEX;
+                g_gl.shellBoundUboSlot     = 0u;
+                if (g_gl.shellUniformsBlockIdx != GL_INVALID_INDEX && g_gl.UniformBlockBinding) {
+                    g_gl.UniformBlockBinding(sp, g_gl.shellUniformsBlockIdx, 0u);
+                }
 
                 GLint prevVao = 0, prevVbo = 0;
                 glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
@@ -2615,9 +3194,11 @@ static bool init_gl_resources(void) {
                 for (int m = 1; m < SHELL_COUNT; ++m) {
                     ShellMeshBuf mb;
                     memset(&mb, 0, sizeof(mb));
-                    if      (m == SHELL_VLITE)    build_shell_vlite(&mb);
-                    else if (m == SHELL_HELSTAR6) build_shell_helstar6(&mb);
-                    else if (m == SHELL_MS2000)   build_shell_ms2000(&mb);
+                    if      (m == SHELL_VLITE)     build_shell_vlite(&mb);
+                    else if (m == SHELL_HELSTAR6)  build_shell_helstar6(&mb);
+                    else if (m == SHELL_MS2000)    build_shell_ms2000(&mb);
+                    else if (m == SHELL_MANTA)     build_shell_manta(&mb);
+                    else if (m == SHELL_TRILOBYTE) build_shell_trilobyte(&mb);
 
                     if (mb.verts && mb.count > 0) {
                         g_gl.GenVertexArrays(1, &g_gl.shellVao[m]);
@@ -2633,9 +3214,12 @@ static bool init_gl_resources(void) {
                         g_gl.VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(ShellVert),
                                                  (const void*)offsetof(ShellVert, nx));
                         g_gl.EnableVertexAttribArray(2);
-                        g_gl.VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(ShellVert),
+                        g_gl.VertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(ShellVert),
                                                  (const void*)offsetof(ShellVert, matId));
-                        g_gl.shellVertCount[m] = (GLsizei)mb.count;
+                        g_gl.shellVertCount[m]   = (GLsizei)mb.count;
+                        g_gl.shellOpaqueCount[m] = (GLsizei)mb.opaqueCount;
+                        g_gl.shellTransStart[m]  = (GLsizei)mb.opaqueCount;
+                        g_gl.shellTransCount[m]  = (GLsizei)(mb.count - mb.opaqueCount);
                     }
                     free(mb.verts);
                 }
@@ -2644,10 +3228,12 @@ static bool init_gl_resources(void) {
                 g_gl.BindBuffer(GL_ARRAY_BUFFER, (GLuint)prevVbo);
                 g_gl.shellReady = true;
                 if (g_api) {
-                    g_api->Log("FitD: 3D module meshes ready (V-Lite=%d, HEL-STAR 6=%d, MS-2000=%d verts)",
+                    g_api->Log("FitD: 3D module meshes ready (V-Lite=%d, HEL-STAR 6=%d, MS-2000=%d, Manta=%d, Trilobyte=%d verts)",
                                (int)g_gl.shellVertCount[SHELL_VLITE],
                                (int)g_gl.shellVertCount[SHELL_HELSTAR6],
-                               (int)g_gl.shellVertCount[SHELL_MS2000]);
+                               (int)g_gl.shellVertCount[SHELL_MS2000],
+                               (int)g_gl.shellVertCount[SHELL_MANTA],
+                               (int)g_gl.shellVertCount[SHELL_TRILOBYTE]);
                 }
             } else {
                 g_gl.DeleteProgram(sp);
@@ -2682,8 +3268,8 @@ static float eval_pulse_window(float phase, float start, float dur, float decay)
     return 0.0f;
 }
 
-static float evaluate_channel_intensity(const StrobeChannel* c, int chIdx, double timeSec,
-                                        uint32_t entityId, uint32_t teamColorIdx) {
+static float evaluate_light_profile_intensity(const StrobeLightProfile* c, int chIdx, double timeSec,
+                                              uint32_t entityId, uint32_t teamColorIdx) {
     if (c->pattern == PATTERN_STEADY) {
         return 1.0f;
     }
@@ -2747,23 +3333,27 @@ static float evaluate_channel_intensity(const StrobeChannel* c, int chIdx, doubl
  * ========================================================================= */
 
 typedef struct ResolvedStrobe {
-    Vec3                 worldPos;
-    Vec3                 worldTangent;
-    const StrobeChannel* cfg;
-    uint32_t             entityId;
-    int                  chIdx;
-    float                pulse;
-    float                rotAngle;
+    Vec3               worldPos;
+    Vec3               worldTangent;
+    StrobeLightProfile lp;
+    uint32_t           entityId;
+    int                chIdx;
+    int                shape;       /* Coupled to 3D module (Helmet Skin or Global) */
+    float              shapeAspect; /* Coupled to 3D module */
+    float              pulse;
+    float              rotAngle;
+    bool               isVisible;
 } ResolvedStrobe;
 
 typedef struct HumanHelmetMount {
-    bool     valid;
-    bool     hasBuiltInStrobe;
-    float    domeRadius;
-    int      autoVisCount;
-    Vec3     worldPos[CH_COUNT];
-    Vec3     worldTangent[CH_COUNT];
-    Vec3     worldNormal[CH_COUNT];
+    bool                   valid;
+    bool                   hasBuiltInStrobe;
+    float                  domeRadius;
+    int                    autoVisCount;
+    Vec3                   worldPos[CH_COUNT];
+    Vec3                   worldTangent[CH_COUNT];
+    Vec3                   worldNormal[CH_COUNT];
+    ResolvedPhysicalModule phys[CH_COUNT];
 } HumanHelmetMount;
 
 typedef struct ShellWorldFrame {
@@ -2775,8 +3365,8 @@ typedef struct ShellWorldFrame {
     float effectiveScale; /* User shellScale * per-helmet dome proportional ratio */
 } ShellWorldFrame;
 
-static void compute_shell_frame(const HumanHelmetMount* mount, int chIdx, const StrobeChannel* cfg,
-                                ShellWorldFrame* out) {
+static void compute_shell_frame(const HumanHelmetMount* mount, int chIdx, ShellWorldFrame* out) {
+    const ResolvedPhysicalModule* phys = &mount->phys[chIdx];
     Vec3 Y = vec3_norm(mount->worldNormal[chIdx]);
     /* Gram-Schmidt orthogonalize longitudinal axis Z against outward normal Y */
     Vec3 rawZ = mount->worldTangent[chIdx];
@@ -2789,26 +3379,26 @@ static void compute_shell_frame(const HumanHelmetMount* mount, int chIdx, const 
     Vec3 X = vec3_norm(vec3_cross(Y, Z));
     Z = vec3_norm(vec3_cross(X, Y));
 
-    /* Apply user Yaw (around Y), Pitch (around X), Roll (around Z) */
+    /* Apply skin/global Yaw (around Y), Pitch (around X), Roll (around Z) */
     const float deg2rad = PI_F / 180.0f;
-    if (fabsf(cfg->shellYawDeg) > 0.01f) {
-        float a = cfg->shellYawDeg * deg2rad;
+    if (fabsf(phys->shellYawDeg) > 0.01f) {
+        float a = phys->shellYawDeg * deg2rad;
         float c = cosf(a), s = sinf(a);
         Vec3 nx = vec3_add(vec3_scale(X, c), vec3_scale(Z, -s));
         Vec3 nz = vec3_add(vec3_scale(X, s), vec3_scale(Z,  c));
         X = vec3_norm(nx);
         Z = vec3_norm(nz);
     }
-    if (fabsf(cfg->shellPitchDeg) > 0.01f) {
-        float a = cfg->shellPitchDeg * deg2rad;
+    if (fabsf(phys->shellPitchDeg) > 0.01f) {
+        float a = phys->shellPitchDeg * deg2rad;
         float c = cosf(a), s = sinf(a);
         Vec3 ny = vec3_add(vec3_scale(Y, c), vec3_scale(Z, -s));
         Vec3 nz = vec3_add(vec3_scale(Y, s), vec3_scale(Z,  c));
         Y = vec3_norm(ny);
         Z = vec3_norm(nz);
     }
-    if (fabsf(cfg->shellRollDeg) > 0.01f) {
-        float a = cfg->shellRollDeg * deg2rad;
+    if (fabsf(phys->shellRollDeg) > 0.01f) {
+        float a = phys->shellRollDeg * deg2rad;
         float c = cosf(a), s = sinf(a);
         Vec3 nx = vec3_add(vec3_scale(X, c), vec3_scale(Y,  s));
         Vec3 ny = vec3_add(vec3_scale(X,-s), vec3_scale(Y,  c));
@@ -2816,13 +3406,17 @@ static void compute_shell_frame(const HumanHelmetMount* mount, int chIdx, const 
         Y = vec3_norm(ny);
     }
 
-    /* Precision raycast mount->worldPos already sits flush on the helmet triangle surface */
-    Vec3 basePos = mount->worldPos[chIdx];
+    /* Precision raycast mount->worldPos sits flush on the helmet triangle surface;
+     * apply subtle per-shell/per-channel normal seating nudge for 0-gap contact on both crown & flanks. */
+    float nudgeY = get_shell_surface_nudge(phys->shellModel, chIdx);
+    Vec3 basePos = (fabsf(nudgeY) > 1e-6f)
+        ? vec3_add(mount->worldPos[chIdx], vec3_scale(Y, nudgeY))
+        : mount->worldPos[chIdx];
 
     float lx = 0.0f, ly = 0.0f, lz = 0.0f;
-    get_shell_internal_light_local(cfg->shellModel, &lx, &ly, &lz);
+    get_shell_internal_light_local(phys->shellModel, &lx, &ly, &lz);
     float domeRatio = clampf(((mount->domeRadius > 0.05f) ? mount->domeRadius : 0.115f) / 0.125f, 0.78f, 1.15f);
-    float sc = clampf(cfg->shellScale, 0.50f, 2.00f) * domeRatio;
+    float sc = clampf(phys->shellScale, 0.50f, 2.00f) * domeRatio;
     Vec3 lightWp = vec3_add(
         basePos,
         vec3_add(vec3_scale(X, lx * sc),
@@ -2896,7 +3490,6 @@ static int find_head_node_index(const uint8_t* animMgr) {
 static bool resolve_human_helmet_mounts(
     const uint8_t* renderer,
     const uint8_t* human,
-    const UnitProfile* up,
     bool isSelected,
     HumanHelmetMount* outMount)
 {
@@ -2919,11 +3512,13 @@ static bool resolve_human_helmet_mounts(
 
     const KhmCacheEntry* bestHelmet = NULL;
     const uint8_t*       bestRo     = NULL;
+    const char*          bestDiffTex= NULL;
     uint32_t             bestHelmKhmHash = 0u;
     const KhmCacheEntry* bestCover  = NULL; /* Layered BV scrim / tape / helmet cover */
     const KhmCacheEntry* bestStrobe = NULL; /* Standalone strobe attachment (manta_strobe, usf_helmet_strobe) */
     const KhmCacheEntry* bestSoft   = NULL;
     const uint8_t*       bestSoftRo = NULL;
+    const char*          bestSoftTex= NULL;
 
     /* Track solid helmet-mounted overlays (covers, scrim, lights, battery packs, Dron _acc*) for composite solve */
     const KhmCacheEntry* compKcs[MAX_COMP_MESH_PARTS];
@@ -2947,6 +3542,7 @@ static bool resolve_human_helmet_mounts(
 
         const char* fileName = (tmpl && g_offRoTmplFileName >= 0) ? (const char*)(tmpl + g_offRoTmplFileName) : NULL;
         if (!fileName || !fileName[0]) continue;
+        const char* diffuseTex = (tmpl && g_offRoTmplDiffuseTex >= 0) ? (const char*)(tmpl + g_offRoTmplDiffuseTex) : NULL;
 
         uint32_t khmHash = 0u;
         if (g_offRoGeom >= 0 && g_offGeomKhmHash >= 0) {
@@ -2967,6 +3563,7 @@ static bool resolve_human_helmet_mounts(
             if (!bestHelmet || kc->shellScore > bestHelmet->shellScore) {
                 bestHelmet      = kc;
                 bestRo          = ro;
+                bestDiffTex     = diffuseTex;
                 bestHelmKhmHash = khmHash;
             }
             if (kc->isCoverLayer && (!bestCover || kc->crownMaxX > bestCover->crownMaxX)) {
@@ -2978,8 +3575,9 @@ static bool resolve_human_helmet_mounts(
             }
         } else if (kc->kind == KHM_SOFT_HEADGEAR) {
             if (!bestSoft) {
-                bestSoft   = kc;
-                bestSoftRo = ro;
+                bestSoft    = kc;
+                bestSoftRo  = ro;
+                bestSoftTex = diffuseTex;
             }
         }
     }
@@ -2990,7 +3588,11 @@ static bool resolve_human_helmet_mounts(
             g_selInfo.usedFallbackBone = false;
             g_selInfo.hasCoverOverlay  = false;
             g_selInfo.autoVisCount     = 0;
-            for (int c = 0; c < CH_COUNT; ++c) g_selInfo.hasModelOverride[c] = false;
+            g_selInfo.helmetSkinKey[0] = '\0';
+            for (int c = 0; c < CH_COUNT; ++c) {
+                g_selInfo.hasModelOverride[c]     = false;
+                g_selInfo.hasSkinShellOverride[c] = false;
+            }
             snprintf(g_selInfo.helmetBaseName, sizeof(g_selInfo.helmetBaseName),
                      bestSoft ? "%s (Soft Gear)" : "(No Helmet)",
                      bestSoft ? bestSoft->baseName : "");
@@ -3145,25 +3747,33 @@ static bool resolve_human_helmet_mounts(
         usedFallback     = true;
     }
 
+    char activeSkinKey[128] = {0};
+    if (bestHelmet) {
+        build_helmet_skin_key(activeBaseName, bestDiffTex,
+                              (bestCover && bestCover != bestHelmet) ? bestCover->baseName : NULL,
+                              activeSkinKey, sizeof(activeSkinKey));
+    } else if (bestSoft) {
+        build_helmet_skin_key(activeBaseName, bestSoftTex, NULL, activeSkinKey, sizeof(activeSkinKey));
+    }
+
     Vec3 localPos[CH_COUNT];
     for (int c = 0; c < CH_COUNT; ++c) {
-        const StrobeChannel* cfg = (up && up->chCustom[c]) ? &up->chCfg[c] : &g_ch[c];
-        float ovUp = 0.0f, ovSide = 0.0f, ovFwd = 0.0f;
-        const ModelOffsetOverride* modOv = find_model_override(c, activeBaseName);
-        if (modOv) {
-            ovUp   = modOv->upCm;
-            ovSide = modOv->sideCm;
-            ovFwd  = modOv->fwdCm;
-        }
+        /* Physical 3D module (model, scale, orientation, body RGB) and 3D offsets are bound
+         * to the Helmet Skin (falling back to Global), and drive BOTH Pass 1 (3D shell) and
+         * Pass 2 (light emitter) in exact 1:1 lockstep! */
+        resolve_physical_module(c, activeSkinKey, activeBaseName, &outMount->phys[c]);
+        const ModelOffsetOverride* modOv = find_model_override_ex(c, activeSkinKey, activeBaseName);
+
         /* Bip001 Head axes: +X = Up, +Y = Side, -Z = Forward (+Z = Back) */
-        localPos[c].x = scanned[c].x + (cfg->offsetUpCm   + ovUp)   * 0.01f;
-        localPos[c].y = scanned[c].y + (cfg->offsetSideCm + ovSide) * 0.01f;
-        localPos[c].z = scanned[c].z - (cfg->offsetFwdCm  + ovFwd)  * 0.01f;
+        localPos[c].x = scanned[c].x + outMount->phys[c].upCm   * 0.01f;
+        localPos[c].y = scanned[c].y + outMount->phys[c].sideCm * 0.01f;
+        localPos[c].z = scanned[c].z - outMount->phys[c].fwdCm  * 0.01f;
 
         if (isSelected) {
-            g_selInfo.hasModelOverride[c] = (modOv != NULL);
-            g_selInfo.scannedAnchor[c]    = scanned[c];
-            g_selInfo.finalLocal[c]       = localPos[c];
+            g_selInfo.hasModelOverride[c]     = (modOv != NULL);
+            g_selInfo.hasSkinShellOverride[c] = (modOv != NULL && modOv->hasShell);
+            g_selInfo.scannedAnchor[c]        = scanned[c];
+            g_selInfo.finalLocal[c]           = localPos[c];
         }
     }
 
@@ -3176,6 +3786,8 @@ static bool resolve_human_helmet_mounts(
         g_selInfo.autoVisCount     = autoVisCnt;
         snprintf(g_selInfo.helmetBaseName, sizeof(g_selInfo.helmetBaseName), "%s",
                  activeBaseName[0] ? activeBaseName : "(Head Bone Fallback)");
+        snprintf(g_selInfo.helmetSkinKey, sizeof(g_selInfo.helmetSkinKey), "%s",
+                 activeSkinKey);
     }
 
     /* Transform local positions & tangents -> World Space */
@@ -3256,6 +3868,31 @@ static bool is_channel_cond_met(int condMode, bool nightMission, bool nvgRenderO
             return false;
         default:
             return true;
+    }
+}
+
+static int get_active_strobe_env(bool nightMission, bool nvgRenderOn) {
+    if (!nightMission) return STROBE_ENV_DAY;
+    return nvgRenderOn ? STROBE_ENV_NIGHT_NVG : STROBE_ENV_NIGHT_NO_NVG;
+}
+
+static bool resolve_channel_light_profile(const StrobeChannel* cfg, int chIdx,
+                                          bool nightMission, bool nvgRenderOn, bool anyFriendlyHasNvg,
+                                          StrobeLightProfile* outLp, bool* outIsVisible) {
+    if (!cfg || !cfg->enabled) return false;
+    if (chIdx == CH_IR) {
+        int env = get_active_strobe_env(nightMission, nvgRenderOn);
+        const StrobeLightProfile* ep = &cfg->envProf[env];
+        if (!ep->enabled) return false;
+        if (env == STROBE_ENV_NIGHT_NVG && g_optRequireNvgEqp && !anyFriendlyHasNvg) return false;
+        *outLp        = *ep;
+        *outIsVisible = (env != STROBE_ENV_NIGHT_NVG);
+        return true;
+    } else {
+        if (!is_channel_cond_met(cfg->condMode, nightMission, nvgRenderOn, anyFriendlyHasNvg)) return false;
+        copy_channel_to_light_profile(cfg, outLp);
+        *outIsVisible = (cfg->condMode != COND_NIGHT_NVG);
+        return true;
     }
 }
 
@@ -3342,6 +3979,7 @@ static void render_helmet_strobes(const uint8_t* renderer) {
     if (renderer && g_offRenOpts >= 0 && g_offRenOptsNvg >= 0) {
         nvgRenderOn = (*(const uint8_t*)(renderer + g_offRenOpts + g_offRenOptsNvg)) != 0;
     }
+    g_liveStrobeEnv = get_active_strobe_env(nightMission, nvgRenderOn);
 
     /* Extract camera basis vectors once for tangent -> screen-angle projection */
     Vec3 camRight = vec3_norm((Vec3){ g_sceneView.m[0], g_sceneView.m[1], g_sceneView.m[2] });
@@ -3361,7 +3999,7 @@ static void render_helmet_strobes(const uint8_t* renderer) {
         const UnitProfile* up = find_unit_profile(unitKey);
 
         HumanHelmetMount mount;
-        if (!resolve_human_helmet_mounts(renderer, h, up, isSel, &mount) || !mount.valid) {
+        if (!resolve_human_helmet_mounts(renderer, h, isSel, &mount) || !mount.valid) {
             continue;
         }
 
@@ -3374,52 +4012,57 @@ static void render_helmet_strobes(const uint8_t* renderer) {
             if (!missionMaster) continue;
             if ((unitMask & (1u << c)) == 0u) continue;
 
+            /* Light behavior, pattern, color & intensity bind to Unit (or Global). */
             const StrobeChannel* cfg = (up && up->chCustom[c]) ? &up->chCfg[c] : &g_ch[c];
-            if (!cfg->enabled) continue;
-            if (!is_channel_cond_met(cfg->condMode, nightMission, nvgRenderOn, anyFriendlyHasNvg)) continue;
+            StrobeLightProfile lp;
+            bool isVisMode = false;
+            if (!resolve_channel_light_profile(cfg, c, nightMission, nvgRenderOn, anyFriendlyHasNvg, &lp, &isVisMode)) {
+                continue;
+            }
 
             if (c == CH_VIS2) {
                 if (visPol == VIS_POLICY_FORCE_1) continue;
                 if (visPol == VIS_POLICY_AUTO && mount.autoVisCount < 2) continue;
             }
 
-            float pulse = evaluate_channel_intensity(cfg, c, timeSec, entId, teamCol);
+            float pulse = evaluate_light_profile_intensity(&lp, c, timeSec, entId, teamCol);
             if (pulse <= 0.002f) continue;
 
-            Vec3 wp      = mount.worldPos[c];
-            Vec3 tangDir = mount.worldTangent[c];
-            bool skipIrShell = (c == CH_IR && mount.hasBuiltInStrobe && g_optAutoSkipBuiltIn);
-            if (!skipIrShell && cfg->shellModel > SHELL_NONE && cfg->shellModel < SHELL_COUNT) {
-                ShellWorldFrame sf;
-                compute_shell_frame(&mount, c, cfg, &sf);
-                wp      = sf.lightWorldPos;
-                tangDir = sf.axisZ;
-            } else {
-                /* Slightly float pure-light SDF emitter (4mm outward) so built-in strobe / light-only never clips */
-                wp = vec3_add(wp, vec3_scale(mount.worldNormal[c], 0.004f));
-            }
+            /* Position, 3D module, scale & yaw/pitch/roll come from Helmet Skin (or Global),
+             * locking Pass 2 light emitter 1:1 with Pass 1 3D module shell! */
+            const ResolvedPhysicalModule* phys = &mount.phys[c];
+            bool skipIrShell = (c == CH_IR && mount.hasBuiltInStrobe && g_optAutoSkipBuiltIn && !phys->skinHasShell);
+            ShellWorldFrame sf;
+            compute_shell_frame(&mount, c, &sf);
+            Vec3 wp      = (!skipIrShell && phys->shellModel > SHELL_NONE && phys->shellModel < SHELL_COUNT)
+                               ? sf.lightWorldPos
+                               : vec3_add(mount.worldPos[c], vec3_scale(sf.axisY, 0.004f));
+            Vec3 tangDir = sf.axisZ;
             if (is_occluded_by_world(gameClient, entId, g_sceneCamPos, wp)) continue;
 
             if (strobeCount >= MAX_RENDER_STROBES) break;
 
             float rotAngle = 0.0f;
-            if (cfg->shape == SHAPE_ROUND) {
+            if (phys->shape == SHAPE_ROUND) {
                 rotAngle = ((float)((entId * 131u + (uint32_t)c * 47u) % 360u) * (PI_F / 180.0f)) * 0.25f +
-                           cfg->shapeAngleDeg * (PI_F / 180.0f);
+                           phys->shapeAngleDeg * (PI_F / 180.0f);
             } else {
                 float tx = vec3_dot(tangDir, camRight);
                 float ty = vec3_dot(tangDir, camUp);
                 float baseAng = (tx * tx + ty * ty > 1e-5f) ? atan2f(ty, tx) : 0.0f;
-                rotAngle = baseAng + cfg->shapeAngleDeg * (PI_F / 180.0f);
+                rotAngle = baseAng + phys->shapeAngleDeg * (PI_F / 180.0f);
             }
 
             strobes[strobeCount].worldPos     = wp;
             strobes[strobeCount].worldTangent = tangDir;
-            strobes[strobeCount].cfg          = cfg;
+            strobes[strobeCount].lp           = lp;
             strobes[strobeCount].entityId     = entId;
             strobes[strobeCount].chIdx        = c;
+            strobes[strobeCount].shape        = phys->shape;
+            strobes[strobeCount].shapeAspect  = phys->shapeAspect;
             strobes[strobeCount].pulse        = pulse;
             strobes[strobeCount].rotAngle     = rotAngle;
+            strobes[strobeCount].isVisible    = isVisMode;
             ++strobeCount;
         }
     }
@@ -3464,8 +4107,8 @@ static void render_helmet_strobes(const uint8_t* renderer) {
     g_gl.Uniform3f(g_gl.uCamUp,    camUp.x,    camUp.y,    camUp.z);
 
     for (int i = 0; i < strobeCount; ++i) {
-        const ResolvedStrobe* s = &strobes[i];
-        const StrobeChannel*  c = s->cfg;
+        const ResolvedStrobe*     s = &strobes[i];
+        const StrobeLightProfile* c = &s->lp;
 
         float dist      = vec3_len(vec3_sub(s->worldPos, g_sceneCamPos));
         float baseHalf  = 0.28f * c->glowSize;
@@ -3488,10 +4131,10 @@ static void render_helmet_strobes(const uint8_t* renderer) {
                        coreRadN,
                        c->masterBrightPct * 0.01f,
                        s->rotAngle,
-                       (float)c->shape);
+                       (float)s->shape);
         g_gl.Uniform4f(g_gl.uParams2,
-                       c->shapeAspect,
-                       (s->chIdx != CH_IR) ? 1.0f : 0.0f,
+                       s->shapeAspect,
+                       s->isVisible ? 1.0f : 0.0f,
                        0.0f, 0.0f);
 
         glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -3520,10 +4163,12 @@ static void render_helmet_strobes(const uint8_t* renderer) {
  * ========================================================================= */
 
 typedef struct ResolvedShell {
-    ShellWorldFrame      frame;
-    const StrobeChannel* cfg;
-    int                  chIdx;
-    float                pulse;
+    ShellWorldFrame        frame;
+    ResolvedPhysicalModule phys; /* Helmet-Skin (or Global) 3D model, body color & transform */
+    StrobeLightProfile     lp;   /* Resolved active environment light color & behavior */
+    int                    chIdx;
+    float                  pulse;
+    bool                   isVisible;
 } ResolvedShell;
 
 static void render_helmet_shells(const uint8_t* renderer) {
@@ -3598,6 +4243,7 @@ static void render_helmet_shells(const uint8_t* renderer) {
     if (renderer && g_offRenOpts >= 0 && g_offRenOptsNvg >= 0) {
         nvgRenderOn = (*(const uint8_t*)(renderer + g_offRenOpts + g_offRenOptsNvg)) != 0;
     }
+    g_liveStrobeEnv = get_active_strobe_env(nightMission, nvgRenderOn);
 
     double timeSec = get_strobe_clock_sec(gameClient);
     ResolvedShell shells[MAX_RENDER_STROBES];
@@ -3613,7 +4259,7 @@ static void render_helmet_shells(const uint8_t* renderer) {
         const UnitProfile* up = find_unit_profile(unitKey);
 
         HumanHelmetMount mount;
-        if (!resolve_human_helmet_mounts(renderer, h, up, isSel, &mount) || !mount.valid) {
+        if (!resolve_human_helmet_mounts(renderer, h, isSel, &mount) || !mount.valid) {
             continue;
         }
 
@@ -3627,8 +4273,9 @@ static void render_helmet_shells(const uint8_t* renderer) {
             if ((unitMask & (1u << c)) == 0u) continue;
             const StrobeChannel* cfg = (up && up->chCustom[c]) ? &up->chCfg[c] : &g_ch[c];
             if (!cfg->enabled) continue;
-            if (cfg->shellModel <= SHELL_NONE || cfg->shellModel >= SHELL_COUNT) continue;
-            if (c == CH_IR && mount.hasBuiltInStrobe && g_optAutoSkipBuiltIn) continue;
+            const ResolvedPhysicalModule* phys = &mount.phys[c];
+            if (phys->shellModel <= SHELL_NONE || phys->shellModel >= SHELL_COUNT) continue;
+            if (c == CH_IR && mount.hasBuiltInStrobe && g_optAutoSkipBuiltIn && !phys->skinHasShell) continue;
 
             if (c == CH_VIS2) {
                 if (visPol == VIS_POLICY_FORCE_1) continue;
@@ -3638,16 +4285,33 @@ static void render_helmet_shells(const uint8_t* renderer) {
             if (shellCount >= MAX_RENDER_STROBES) break;
 
             bool missionMaster = (c == CH_IR) ? g_missionIrOn : g_missionVisOn;
+            StrobeLightProfile lp;
+            bool isVisMode = false;
             float pulse = 0.0f;
-            if (!isDead && missionMaster && is_channel_cond_met(cfg->condMode, nightMission, nvgRenderOn, anyFriendlyHasNvg)) {
-                pulse = evaluate_channel_intensity(cfg, c, timeSec, entId, teamCol) *
-                        clampf(cfg->masterBrightPct * 0.01f, 0.1f, 2.5f);
+            if (c == CH_IR) {
+                int env = get_active_strobe_env(nightMission, nvgRenderOn);
+                lp        = cfg->envProf[env];
+                isVisMode = (env != STROBE_ENV_NIGHT_NVG);
+                if (!isDead && missionMaster && lp.enabled &&
+                    !(env == STROBE_ENV_NIGHT_NVG && g_optRequireNvgEqp && !anyFriendlyHasNvg)) {
+                    pulse = evaluate_light_profile_intensity(&lp, c, timeSec, entId, teamCol) *
+                            clampf(lp.masterBrightPct * 0.01f, 0.1f, 2.5f);
+                }
+            } else {
+                copy_channel_to_light_profile(cfg, &lp);
+                isVisMode = (cfg->condMode != COND_NIGHT_NVG);
+                if (!isDead && missionMaster && is_channel_cond_met(cfg->condMode, nightMission, nvgRenderOn, anyFriendlyHasNvg)) {
+                    pulse = evaluate_light_profile_intensity(&lp, c, timeSec, entId, teamCol) *
+                            clampf(lp.masterBrightPct * 0.01f, 0.1f, 2.5f);
+                }
             }
 
-            compute_shell_frame(&mount, c, cfg, &shells[shellCount].frame);
-            shells[shellCount].cfg   = cfg;
-            shells[shellCount].chIdx = c;
-            shells[shellCount].pulse = pulse;
+            compute_shell_frame(&mount, c, &shells[shellCount].frame);
+            shells[shellCount].phys      = *phys;
+            shells[shellCount].lp        = lp;
+            shells[shellCount].chIdx     = c;
+            shells[shellCount].pulse     = pulse;
+            shells[shellCount].isVisible = isVisMode;
             ++shellCount;
         }
     }
@@ -3656,43 +4320,119 @@ static void render_helmet_shells(const uint8_t* renderer) {
     if (!init_gl_resources() || !g_gl.shellReady) return;
 
     /* Save OpenGL state completely */
-    GLint     prevProg    = 0;
-    GLint     prevVao     = 0;
-    GLint     prevVbo     = 0;
-    GLint     prevDFunc   = GL_LESS;
-    GLboolean prevBlend   = glIsEnabled(GL_BLEND);
-    GLboolean prevDepth   = glIsEnabled(GL_DEPTH_TEST);
-    GLboolean prevCull    = glIsEnabled(GL_CULL_FACE);
-    GLboolean prevDMask   = GL_TRUE;
-    GLboolean prevCMask[4]= { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
+    GLint     prevProg      = 0;
+    GLint     prevVao       = 0;
+    GLint     prevVbo       = 0;
+    GLint     prevDFunc     = GL_LESS;
+    GLint     prevCullMode  = GL_BACK;
+    GLint     prevFrontFace = GL_CCW;
+    GLint     prevSrcRgb    = GL_ONE;
+    GLint     prevDstRgb    = GL_ZERO;
+    GLint     prevSrcAlpha  = GL_ONE;
+    GLint     prevDstAlpha  = GL_ZERO;
+    GLint     prevEqRgb     = GL_FUNC_ADD;
+    GLint     prevEqAlpha   = GL_FUNC_ADD;
+    GLint     prevActiveTex = GL_TEXTURE0;
+    GLboolean prevBlend     = glIsEnabled(GL_BLEND);
+    GLboolean prevDepth     = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean prevCull      = glIsEnabled(GL_CULL_FACE);
+    GLboolean prevDMask     = GL_TRUE;
+    GLboolean prevCMask[4]  = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
 
     glGetIntegerv(GL_CURRENT_PROGRAM,      &prevProg);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevVbo);
     glGetIntegerv(GL_DEPTH_FUNC,           &prevDFunc);
+    glGetIntegerv(GL_CULL_FACE_MODE,       &prevCullMode);
+    glGetIntegerv(GL_FRONT_FACE,           &prevFrontFace);
+    glGetIntegerv(GL_BLEND_SRC_RGB,        &prevSrcRgb);
+    glGetIntegerv(GL_BLEND_DST_RGB,        &prevDstRgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA,      &prevSrcAlpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA,      &prevDstAlpha);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB,   &prevEqRgb);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &prevEqAlpha);
+    glGetIntegerv(GL_ACTIVE_TEXTURE,       &prevActiveTex);
     glGetBooleanv(GL_DEPTH_WRITEMASK,      &prevDMask);
     glGetBooleanv(GL_COLOR_WRITEMASK,      prevCMask);
 
-    glDisable(GL_BLEND);
+    /* Dynamically discover DK2's live `uniforms` UBO slot & `inTex7` shadow map unit
+     * from the scene program just executed in RenderSceneSolid! */
+    float hasSceneUbo  = 0.0f;
+    float hasShadowMap = 0.0f;
+    GLint shadowTexUnit = 7;
+    if (g_gl.shellUniformsBlockIdx != GL_INVALID_INDEX && g_gl.GetIntegeri_v) {
+        GLuint uboSlot = g_gl.shellBoundUboSlot;
+        if (prevProg > 0 && g_gl.GetUniformBlockIndex && g_gl.GetActiveUniformBlockiv) {
+            GLuint prevBlock = g_gl.GetUniformBlockIndex((GLuint)prevProg, "uniforms");
+            if (prevBlock != GL_INVALID_INDEX) {
+                GLint binding = 0;
+                g_gl.GetActiveUniformBlockiv((GLuint)prevProg, prevBlock, GL_UNIFORM_BLOCK_BINDING, &binding);
+                if (binding >= 0 && binding < 16) {
+                    uboSlot = (GLuint)binding;
+                }
+            }
+        }
+        if (uboSlot != g_gl.shellBoundUboSlot && g_gl.UniformBlockBinding) {
+            g_gl.UniformBlockBinding(g_gl.shellProg, g_gl.shellUniformsBlockIdx, uboSlot);
+            g_gl.shellBoundUboSlot = uboSlot;
+        }
+        GLint boundUbo = 0;
+        g_gl.GetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, uboSlot, &boundUbo);
+        if (boundUbo > 0) {
+            hasSceneUbo = 1.0f;
+        }
+    }
+    if (hasSceneUbo > 0.5f && g_gl.ActiveTexture && g_gl.Uniform1i && g_gl.uShellShadowMap >= 0) {
+        if (prevProg > 0 && g_gl.GetUniformiv) {
+            GLint sLoc = g_gl.GetUniformLocation((GLuint)prevProg, "inTex7");
+            if (sLoc >= 0) {
+                GLint unit = 7;
+                g_gl.GetUniformiv((GLuint)prevProg, sLoc, &unit);
+                if (unit >= 0 && unit < 16) shadowTexUnit = unit;
+            }
+        }
+        g_gl.ActiveTexture((GLenum)(GL_TEXTURE0 + shadowTexUnit));
+        GLint boundShadowTex = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &boundShadowTex);
+        if (boundShadowTex > 0) {
+            GLint cmpMode = 0;
+            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, &cmpMode);
+            if (cmpMode == GL_COMPARE_REF_TO_TEXTURE) {
+                hasShadowMap = 1.0f;
+            }
+        }
+        g_gl.ActiveTexture((GLenum)prevActiveTex);
+    }
+
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_TRUE);
-    glDisable(GL_CULL_FACE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
     g_gl.UseProgram(g_gl.shellProg);
     g_gl.UniformMatrix4fv(g_gl.uShellView, 1, GL_FALSE, g_sceneView.m);
     g_gl.UniformMatrix4fv(g_gl.uShellProj, 1, GL_FALSE, g_sceneProj.m);
     g_gl.Uniform3f(g_gl.uShellCamPos, g_sceneCamPos.x, g_sceneCamPos.y, g_sceneCamPos.z);
+    if (g_gl.Uniform1i && g_gl.uShellShadowMap >= 0) {
+        g_gl.Uniform1i(g_gl.uShellShadowMap, shadowTexUnit);
+    }
 
     float nightFactor = nightMission ? 1.0f : 0.0f;
-    int boundModel = -1;
 
+    /* Pass 1A: Opaque polymer housings, hardware, PCBs, batteries, reflectors & internal LED dies */
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_CULL_FACE);
+    if (g_gl.uShellSceneFlags >= 0) {
+        g_gl.Uniform4f(g_gl.uShellSceneFlags, hasSceneUbo, hasShadowMap, 0.0f, 0.0f);
+    }
+
+    int boundModel = -1;
     for (int i = 0; i < shellCount; ++i) {
-        const ResolvedShell* s = &shells[i];
-        const StrobeChannel* c = s->cfg;
-        int m = c->shellModel;
-        if (m <= SHELL_NONE || m >= SHELL_COUNT || g_gl.shellVertCount[m] <= 0) continue;
+        const ResolvedShell*          s = &shells[i];
+        const StrobeLightProfile*     c = &s->lp;
+        const ResolvedPhysicalModule* p = &s->phys;
+        int m = p->shellModel;
+        if (m <= SHELL_NONE || m >= SHELL_COUNT || g_gl.shellOpaqueCount[m] <= 0) continue;
 
         if (m != boundModel) {
             g_gl.BindVertexArray(g_gl.shellVao[m]);
@@ -3705,9 +4445,9 @@ static void render_helmet_shells(const uint8_t* renderer) {
         g_gl.Uniform3f(g_gl.uShellAxisZ,  s->frame.axisZ.x,  s->frame.axisZ.y,  s->frame.axisZ.z);
         g_gl.Uniform1f(g_gl.uShellScale,  s->frame.effectiveScale);
         g_gl.Uniform3f(g_gl.uShellBodyCol,
-                       (float)c->shellColorR / 255.0f,
-                       (float)c->shellColorG / 255.0f,
-                       (float)c->shellColorB / 255.0f);
+                       (float)p->shellColorR / 255.0f,
+                       (float)p->shellColorG / 255.0f,
+                       (float)p->shellColorB / 255.0f);
         g_gl.Uniform3f(g_gl.uShellLightCol,
                        (float)c->colorR / 255.0f,
                        (float)c->colorG / 255.0f,
@@ -3715,19 +4455,72 @@ static void render_helmet_shells(const uint8_t* renderer) {
         g_gl.Uniform4f(g_gl.uShellParams,
                        s->pulse,
                        nightFactor,
-                       (s->chIdx != CH_IR) ? 1.0f : 0.0f,
+                       s->isVisible ? 1.0f : 0.0f,
                        (float)m);
 
-        glDrawArrays(GL_TRIANGLES, 0, g_gl.shellVertCount[m]);
+        glDrawArrays(GL_TRIANGLES, 0, g_gl.shellOpaqueCount[m]);
+    }
+
+    /* Pass 1B: Semi-translucent frosted silicone / smoked & clear polycarbonate optical domes
+     * blended cleanly over the solid internal electronics rendered in Pass 1A! */
+    glEnable(GL_BLEND);
+    g_gl.BlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+    g_gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    glFrontFace(GL_CCW);
+    if (g_gl.uShellSceneFlags >= 0) {
+        g_gl.Uniform4f(g_gl.uShellSceneFlags, hasSceneUbo, hasShadowMap, 1.0f, 0.0f);
+    }
+
+    boundModel = -1;
+    for (int i = 0; i < shellCount; ++i) {
+        const ResolvedShell*          s = &shells[i];
+        const StrobeLightProfile*     c = &s->lp;
+        const ResolvedPhysicalModule* p = &s->phys;
+        int m = p->shellModel;
+        if (m <= SHELL_NONE || m >= SHELL_COUNT || g_gl.shellTransCount[m] <= 0) continue;
+
+        if (m != boundModel) {
+            g_gl.BindVertexArray(g_gl.shellVao[m]);
+            boundModel = m;
+        }
+
+        g_gl.Uniform3f(g_gl.uShellOrigin, s->frame.origin.x, s->frame.origin.y, s->frame.origin.z);
+        g_gl.Uniform3f(g_gl.uShellAxisX,  s->frame.axisX.x,  s->frame.axisX.y,  s->frame.axisX.z);
+        g_gl.Uniform3f(g_gl.uShellAxisY,  s->frame.axisY.x,  s->frame.axisY.y,  s->frame.axisY.z);
+        g_gl.Uniform3f(g_gl.uShellAxisZ,  s->frame.axisZ.x,  s->frame.axisZ.y,  s->frame.axisZ.z);
+        g_gl.Uniform1f(g_gl.uShellScale,  s->frame.effectiveScale);
+        g_gl.Uniform3f(g_gl.uShellBodyCol,
+                       (float)p->shellColorR / 255.0f,
+                       (float)p->shellColorG / 255.0f,
+                       (float)p->shellColorB / 255.0f);
+        g_gl.Uniform3f(g_gl.uShellLightCol,
+                       (float)c->colorR / 255.0f,
+                       (float)c->colorG / 255.0f,
+                       (float)c->colorB / 255.0f);
+        g_gl.Uniform4f(g_gl.uShellParams,
+                       s->pulse,
+                       nightFactor,
+                       s->isVisible ? 1.0f : 0.0f,
+                       (float)m);
+
+        glDrawArrays(GL_TRIANGLES, g_gl.shellTransStart[m], g_gl.shellTransCount[m]);
     }
 
     /* Restore OpenGL state */
     g_gl.BindVertexArray((GLuint)prevVao);
     g_gl.BindBuffer(GL_ARRAY_BUFFER, (GLuint)prevVbo);
     g_gl.UseProgram((GLuint)prevProg);
+    g_gl.BlendEquationSeparate((GLenum)prevEqRgb, (GLenum)prevEqAlpha);
+    g_gl.BlendFuncSeparate((GLenum)prevSrcRgb, (GLenum)prevDstRgb, (GLenum)prevSrcAlpha, (GLenum)prevDstAlpha);
     glColorMask(prevCMask[0], prevCMask[1], prevCMask[2], prevCMask[3]);
     glDepthFunc((GLenum)prevDFunc);
     glDepthMask(prevDMask);
+    glCullFace((GLenum)prevCullMode);
+    glFrontFace((GLenum)prevFrontFace);
+    if (g_gl.ActiveTexture) g_gl.ActiveTexture((GLenum)prevActiveTex);
     if (prevDepth)  glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     if (prevBlend)  glEnable(GL_BLEND);      else glDisable(GL_BLEND);
     if (prevCull)   glEnable(GL_CULL_FACE);  else glDisable(GL_CULL_FACE);
@@ -3976,8 +4769,8 @@ static void draw_live_editor_window(void) {
         }
     }
 
-    const float winW = 442.0f;
-    const float winH = 698.0f;
+    const float winW = k_uiWinW;
+    const float winH = k_uiWinH;
     g_uiPos.x = clampf(g_uiPos.x, 8.0f, disp.x - winW - 8.0f);
     g_uiPos.y = clampf(g_uiPos.y, 8.0f, disp.y - winH - 8.0f);
 
@@ -4009,16 +4802,41 @@ static void draw_live_editor_window(void) {
         return;
     }
 
-    /* Scope Selector Bar: [ GLOBAL (All Units) ] | [ UNIT: <NAME> ] */
+    /* Context-Aware Scope Bar:
+     *   - Tab 0 (Light) / Tab 3 (Filters): GLOBAL vs UNIT (<name>)  — light behavior & color bind to Unit
+     *   - Tab 1 (3D Module) / Tab 2 (Offset/KHM): GLOBAL vs SKIN (<helmet>) — 3D module & offsets bind to Helmet Skin */
+    bool isSkinTab = (g_uiTab == 1 || g_uiTab == 2);
+    bool hasSelSkin = (g_selInfo.hasSelected && g_selInfo.hasHelmet && g_selInfo.helmetSkinKey[0] != '\0');
+    char shortSkin[40] = {0};
+    if (hasSelSkin) format_short_skin_label(g_selInfo.helmetSkinKey, shortSkin, sizeof(shortSkin), 18);
+
     float scy = wy + 33.0f;
     float scw = (winW - 24.0f) * 0.5f;
-    if (ui_button(dl, mp, clicked, wx + 10.0f, scy, scw, 22.0f,
-                  "Scope: GLOBAL (All Units)",
-                  !g_uiEditUnit ? IM_COL32(46, 128, 86, 255) : IM_COL32(28, 34, 42, 240),
-                  !g_uiEditUnit ? IM_COL32(62, 155, 106, 255) : IM_COL32(44, 54, 66, 250))) {
-        g_uiEditUnit = false;
-    }
-    {
+    if (isSkinTab) {
+        if (ui_button(dl, mp, clicked, wx + 10.0f, scy, scw, 22.0f,
+                      "Scope: GLOBAL (All Helmets)",
+                      !g_uiEditSkin ? IM_COL32(46, 128, 86, 255) : IM_COL32(28, 34, 42, 240),
+                      !g_uiEditSkin ? IM_COL32(62, 155, 106, 255) : IM_COL32(44, 54, 66, 250))) {
+            g_uiEditSkin = false;
+        }
+        char skinScopeLbl[80];
+        if (hasSelSkin) {
+            snprintf(skinScopeLbl, sizeof(skinScopeLbl), "Scope: SKIN (%s)", shortSkin);
+        } else {
+            snprintf(skinScopeLbl, sizeof(skinScopeLbl), "Scope: SKIN (No Helmet)");
+        }
+        uint32_t bg = (g_uiEditSkin && hasSelSkin) ? IM_COL32(138, 92, 34, 255) : IM_COL32(28, 34, 42, 240);
+        uint32_t hv = hasSelSkin ? IM_COL32(174, 118, 46, 255) : IM_COL32(34, 40, 48, 240);
+        if (ui_button(dl, mp, clicked, wx + 14.0f + scw, scy, scw, 22.0f, skinScopeLbl, bg, hv)) {
+            if (hasSelSkin) g_uiEditSkin = true;
+        }
+    } else {
+        if (ui_button(dl, mp, clicked, wx + 10.0f, scy, scw, 22.0f,
+                      "Scope: GLOBAL (All Units)",
+                      !g_uiEditUnit ? IM_COL32(46, 128, 86, 255) : IM_COL32(28, 34, 42, 240),
+                      !g_uiEditUnit ? IM_COL32(62, 155, 106, 255) : IM_COL32(44, 54, 66, 250))) {
+            g_uiEditUnit = false;
+        }
         char unitScopeLbl[80];
         if (g_selInfo.hasSelected) {
             snprintf(unitScopeLbl, sizeof(unitScopeLbl), "Scope: UNIT (%s)", g_selInfo.unitKey);
@@ -4031,27 +4849,41 @@ static void draw_live_editor_window(void) {
             if (g_selInfo.hasSelected) g_uiEditUnit = true;
         }
     }
+
     bool editingUnit = (g_uiEditUnit && g_selInfo.hasSelected);
+    bool editingSkin = (g_uiEditSkin && hasSelSkin);
     UnitProfile* activeUp = editingUnit ? find_unit_profile(g_selInfo.unitKey) : NULL;
 
-    /* Channel Selector Bar: [ IR Strobe ] | [ Visible #1 ] | [ Visible #2 ] */
+    /* Channel Selector Bar: [ IR/Visible Strobe ] | [ Visible #1 ] | [ Visible #2 ] */
     float chy = scy + 26.0f;
-    float chw = (winW - 28.0f) / 3.0f;
-    for (int ch = 0; ch < CH_COUNT; ++ch) {
-        const StrobeChannel* dispCfg = (editingUnit && activeUp && activeUp->chCustom[ch]) ? &activeUp->chCfg[ch] : &g_ch[ch];
-        bool dispOn = dispCfg->enabled && (!editingUnit || ((get_unit_ch_mask_by_key(g_selInfo.unitKey) & (1u << ch)) != 0u));
+    float chWidths[CH_COUNT] = { 186.0f, 125.0f, 125.0f };
+    float chX = wx + 10.0f;
+    for (int chIdx = 0; chIdx < CH_COUNT; ++chIdx) {
+        const StrobeChannel* dispCfg = (editingUnit && activeUp && activeUp->chCustom[chIdx]) ? &activeUp->chCfg[chIdx] : &g_ch[chIdx];
+        bool dispOn = dispCfg->enabled && (!editingUnit || ((get_unit_ch_mask_by_key(g_selInfo.unitKey) & (1u << chIdx)) != 0u));
+        bool chStar = isSkinTab
+                          ? (editingSkin && g_selInfo.hasSkinShellOverride[chIdx])
+                          : (editingUnit && activeUp && activeUp->chCustom[chIdx]);
         char chLbl[48];
         snprintf(chLbl, sizeof(chLbl), "%s%s [%s]",
-                 (editingUnit && activeUp && activeUp->chCustom[ch]) ? "*" : "",
-                 k_channelShortNames[ch], dispOn ? "ON" : "OFF");
-        uint32_t bg = (g_uiChannel == ch) ? IM_COL32(46, 128, 86, 255) : IM_COL32(28, 34, 42, 240);
-        uint32_t hv = (g_uiChannel == ch) ? IM_COL32(62, 155, 106, 255) : IM_COL32(44, 54, 66, 250);
-        float bx = wx + 10.0f + ch * (chw + 4.0f);
-        if (ui_button(dl, mp, clicked, bx, chy, chw, 23.0f, chLbl, bg, hv)) {
-            g_uiChannel = ch;
+                 chStar ? "*" : "",
+                 k_channelShortNames[chIdx], dispOn ? "ON" : "OFF");
+        uint32_t bg = (g_uiChannel == chIdx) ? IM_COL32(46, 128, 86, 255) : IM_COL32(28, 34, 42, 240);
+        uint32_t hv = (g_uiChannel == chIdx) ? IM_COL32(62, 155, 106, 255) : IM_COL32(44, 54, 66, 250);
+        float bw = chWidths[chIdx];
+        if (ui_button(dl, mp, clicked, chX, chy, bw, 23.0f, chLbl, bg, hv)) {
+            g_uiChannel = chIdx;
         }
-        ui_rect_filled(dl, bx + chw - 13.0f, chy + 5.0f, bx + chw - 4.0f, chy + 18.0f,
-                       IM_COL32(dispCfg->colorR, dispCfg->colorG, dispCfg->colorB, 255), 2.0f);
+        int swR = dispCfg->colorR, swG = dispCfg->colorG, swB = dispCfg->colorB;
+        if (chIdx == CH_IR) {
+            int swEnv = (g_uiChannel == CH_IR) ? g_uiStrobeEnv : g_liveStrobeEnv;
+            swR = dispCfg->envProf[swEnv].colorR;
+            swG = dispCfg->envProf[swEnv].colorG;
+            swB = dispCfg->envProf[swEnv].colorB;
+        }
+        ui_rect_filled(dl, chX + bw - 13.0f, chy + 5.0f, chX + bw - 4.0f, chy + 18.0f,
+                       IM_COL32(swR, swG, swB, 255), 2.0f);
+        chX += bw + 4.0f;
     }
 
     /* Sub-tabs (4 tabs) */
@@ -4069,14 +4901,13 @@ static void draw_live_editor_window(void) {
     float cx = wx + 14.0f;
     float cw = winW - 28.0f;
     float y  = ty + 27.0f;
-    char  buf[160];
+    char  buf[180];
 
-    /* If editing a unit in Tabs 0..2, show compact Per-Unit Override status banner */
+    /* Resolve Light target (Unit or Global) */
     StrobeChannel scratchCfg = g_ch[g_uiChannel];
     StrobeChannel* ch = &g_ch[g_uiChannel];
     bool unitCustomized = false;
-
-    if (editingUnit && (g_uiTab <= 2)) {
+    if (editingUnit) {
         unitCustomized = (activeUp && activeUp->chCustom[g_uiChannel]);
         if (unitCustomized) {
             ch = &activeUp->chCfg[g_uiChannel];
@@ -4084,13 +4915,30 @@ static void draw_live_editor_window(void) {
             scratchCfg = g_ch[g_uiChannel];
             ch = &scratchCfg;
         }
+    }
+
+    /* Resolve Physical 3D Module + Offset target (Helmet Skin or Global) */
+    ResolvedPhysicalModule editPhys;
+    bool skinCustomized = false;
+    if (editingSkin) {
+        resolve_physical_module(g_uiChannel, g_selInfo.helmetSkinKey, g_selInfo.helmetBaseName, &editPhys);
+        const ModelOffsetOverride* exactOv = find_model_override(g_uiChannel, g_selInfo.helmetSkinKey);
+        skinCustomized = (exactOv != NULL && exactOv->hasShell);
+    } else {
+        init_resolved_phys_from_channel(&g_ch[g_uiChannel], &editPhys);
+    }
+
+    /* Show contextual binding banner:
+     *   - Tab 0 (Light): Unit binding status
+     *   - Tab 1/2 (3D Module / Offset): Helmet Skin binding status */
+    if (g_uiTab == 0 && editingUnit) {
         ui_rect_filled(dl, cx, y, cx + cw, y + 22.0f,
                        unitCustomized ? IM_COL32(26, 62, 88, 240) : IM_COL32(30, 38, 46, 240), 3.0f);
         if (unitCustomized) {
-            snprintf(buf, sizeof(buf), "CUSTOM [%s] -> %s",
+            snprintf(buf, sizeof(buf), "UNIT LIGHT [%s] -> %s",
                      g_selInfo.unitKey, k_channelShortNames[g_uiChannel]);
         } else {
-            snprintf(buf, sizeof(buf), "Inheriting Global -> %s (%s)",
+            snprintf(buf, sizeof(buf), "Inheriting Global Light -> %s (%s)",
                      k_channelShortNames[g_uiChannel], g_selInfo.unitKey);
         }
         ui_text(dl, cx + 6.0f, y + 4.0f,
@@ -4119,9 +4967,39 @@ static void draw_live_editor_window(void) {
             }
         }
         y += 26.0f;
+    } else if (isSkinTab && editingSkin) {
+        ui_rect_filled(dl, cx, y, cx + cw, y + 22.0f,
+                       skinCustomized ? IM_COL32(82, 56, 24, 240) : IM_COL32(30, 38, 46, 240), 3.0f);
+        if (skinCustomized) {
+            snprintf(buf, sizeof(buf), "SKIN BOUND [%s] -> %s",
+                     shortSkin, k_channelShortNames[g_uiChannel]);
+        } else {
+            snprintf(buf, sizeof(buf), "Inheriting Global 3D/Offset (%s)", shortSkin);
+        }
+        ui_text(dl, cx + 6.0f, y + 4.0f,
+                skinCustomized ? IM_COL32(255, 218, 145, 255) : IM_COL32(185, 200, 215, 255), buf);
+
+        if (skinCustomized) {
+            if (ui_button(dl, mp, clicked, cx + cw - 116.0f, y + 1.0f, 114.0f, 20.0f,
+                          "Revert Skin", IM_COL32(115, 48, 48, 240), IM_COL32(155, 62, 62, 255))) {
+                remove_model_override(g_uiChannel, g_selInfo.helmetSkinKey);
+                save_settings_ini();
+                skinCustomized = false;
+                resolve_physical_module(g_uiChannel, g_selInfo.helmetSkinKey, g_selInfo.helmetBaseName, &editPhys);
+            }
+        } else {
+            if (ui_button(dl, mp, clicked, cx + cw - 116.0f, y + 1.0f, 114.0f, 20.0f,
+                          "Bind to Skin", IM_COL32(138, 92, 34, 255), IM_COL32(174, 118, 46, 255))) {
+                set_skin_shell_override(g_uiChannel, g_selInfo.helmetSkinKey, &editPhys);
+                save_settings_ini();
+                skinCustomized = true;
+            }
+        }
+        y += 26.0f;
     }
 
     bool scratchModified = false;
+    bool physModified    = false;
 
     if (g_uiTab == 0) {
         /* --- TAB 0: VISUALS, SHAPE & STROBE (Global or Selected Unit) --- */
@@ -4151,7 +5029,7 @@ static void draw_live_editor_window(void) {
             ui_checkbox(dl, mp, clicked, cx, y, cw * 0.52f, buf, &ch->enabled);
         }
 
-        /* Visible Slot Mode button (Auto KHM / Force 1 / Force 2, plus Inherit in Unit scope) */
+        /* Visible Slot Mode button (Auto KHM / Force 1 / Force 2) OR Live Mission Environment badge for CH_IR */
         if (g_uiChannel == CH_VIS1 || g_uiChannel == CH_VIS2) {
             if (editingUnit) {
                 int upPol = activeUp ? activeUp->visSlotPolicy : -1;
@@ -4173,67 +5051,128 @@ static void draw_live_editor_window(void) {
                     save_settings_ini();
                 }
             }
+        } else {
+            /* Live mission lighting state pill (click to jump directly to active map environment) */
+            snprintf(buf, sizeof(buf), "Live: %s", k_strobeEnvNames[g_liveStrobeEnv]);
+            if (ui_button(dl, mp, clicked, cx + cw * 0.58f, y - 1.0f, cw * 0.42f, 20.0f,
+                          buf, IM_COL32(30, 56, 72, 245), IM_COL32(44, 82, 106, 255))) {
+                g_uiStrobeEnv = g_liveStrobeEnv;
+            }
         }
         y += 23.0f;
 
-        ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "Visibility:");
-        if (ui_button(dl, mp, clicked, cx + 96.0f, y - 3.0f, cw - 96.0f, 20.0f,
-                      k_condNames[ch->condMode], IM_COL32(38, 46, 56, 255), IM_COL32(58, 72, 86, 255))) {
-            ch->condMode = (ch->condMode + 1) % COND_COUNT;
-            scratchModified = true;
-            if (!editingUnit || unitCustomized) save_settings_ini();
-        }
-        y += 24.0f;
+        /* Target pointers: CH_IR edits selected environment profile (Day / Night NVG Off / Night NVG On);
+         * CH_VIS1 & CH_VIS2 edit their channel fields directly. */
+        StrobeLightProfile* ep = (g_uiChannel == CH_IR) ? &ch->envProf[g_uiStrobeEnv] : NULL;
+        if (g_uiChannel == CH_IR) {
+            /* 3-Environment Selector Bar: [ Day ] | [ Night: No NVG ] | [ Night: NVG On ] */
+            float ew = (cw - 8.0f) / 3.0f;
+            for (int e = 0; e < STROBE_ENV_COUNT; ++e) {
+                const StrobeLightProfile* p = &ch->envProf[e];
+                bool selE  = (g_uiStrobeEnv == e);
+                bool liveE = (g_liveStrobeEnv == e);
+                snprintf(buf, sizeof(buf), "%s%s [%s]",
+                         liveE ? "*" : "", k_strobeEnvShortNames[e], p->enabled ? "ON" : "OFF");
+                uint32_t bg = selE ? IM_COL32(44, 118, 84, 255)
+                                   : (p->enabled ? IM_COL32(34, 48, 56, 245) : IM_COL32(26, 30, 38, 240));
+                uint32_t hv = selE ? IM_COL32(60, 148, 106, 255) : IM_COL32(48, 62, 74, 250);
+                float ex = cx + e * (ew + 4.0f);
+                if (ui_button(dl, mp, clicked, ex, y, ew, 22.0f, buf, bg, hv)) {
+                    g_uiStrobeEnv = e;
+                    ep = &ch->envProf[g_uiStrobeEnv];
+                }
+                if (liveE) {
+                    ui_rect(dl, ex, y, ex + ew, y + 22.0f, IM_COL32(130, 225, 255, 210), 3.0f, 1.0f);
+                }
+                ui_rect_filled(dl, ex + ew - 11.0f, y + 5.0f, ex + ew - 3.0f, y + 17.0f,
+                               p->enabled ? IM_COL32(p->colorR, p->colorG, p->colorB, 255) : IM_COL32(62, 68, 76, 180), 2.0f);
+            }
+            y += 26.0f;
 
-        ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "Light Shape:");
-        if (ui_button(dl, mp, clicked, cx + 96.0f, y - 3.0f, cw - 96.0f, 20.0f,
-                      k_shapeNames[ch->shape], IM_COL32(38, 46, 56, 255), IM_COL32(58, 72, 86, 255))) {
-            ch->shape = (ch->shape + 1) % SHAPE_COUNT;
-            scratchModified = true;
-            if (!editingUnit || unitCustomized) save_settings_ini();
+            /* Per-environment emit toggle + quick copy button */
+            snprintf(buf, sizeof(buf), "Emit Light in %s", k_strobeEnvNames[g_uiStrobeEnv]);
+            if (ui_checkbox(dl, mp, clicked, cx, y, cw * 0.62f, buf, &ep->enabled)) {
+                scratchModified = true;
+                sync_ir_legacy_from_nvg(ch);
+                if (!editingUnit || unitCustomized) save_settings_ini();
+            }
+            if (ui_button(dl, mp, clicked, cx + cw * 0.64f, y - 1.0f, cw * 0.36f, 20.0f,
+                          "Copy -> All 3 Envs", IM_COL32(38, 48, 60, 255), IM_COL32(58, 74, 92, 255))) {
+                StrobeLightProfile src = *ep;
+                for (int e = 0; e < STROBE_ENV_COUNT; ++e) {
+                    if (e == g_uiStrobeEnv) continue;
+                    bool keepOn = ch->envProf[e].enabled;
+                    ch->envProf[e] = src;
+                    ch->envProf[e].enabled = keepOn;
+                }
+                scratchModified = true;
+                sync_ir_legacy_from_nvg(ch);
+                if (!editingUnit || unitCustomized) save_settings_ini();
+            }
+            y += 23.0f;
+        } else {
+            ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "Visibility:");
+            if (ui_button(dl, mp, clicked, cx + 96.0f, y - 3.0f, cw - 96.0f, 20.0f,
+                          k_condNames[ch->condMode], IM_COL32(38, 46, 56, 255), IM_COL32(58, 72, 86, 255))) {
+                ch->condMode = (ch->condMode + 1) % COND_COUNT;
+                scratchModified = true;
+                if (!editingUnit || unitCustomized) save_settings_ini();
+            }
+            y += 24.0f;
         }
-        y += 24.0f;
+
+        int*   pPattern   = ep ? &ep->pattern           : &ch->pattern;
+        int*   pSync      = ep ? &ep->syncMode          : &ch->syncMode;
+        float* pFreq      = ep ? &ep->freqHz            : &ch->freqHz;
+        float* pDuty      = ep ? &ep->dutyPct           : &ch->dutyPct;
+        float* pTrail     = ep ? &ep->afterglowPct      : &ch->afterglowPct;
+        int*   pColR      = ep ? &ep->colorR            : &ch->colorR;
+        int*   pColG      = ep ? &ep->colorG            : &ch->colorG;
+        int*   pColB      = ep ? &ep->colorB            : &ch->colorB;
+        float* pCoreInt   = ep ? &ep->coreIntensityPct  : &ch->coreIntensityPct;
+        float* pGlowInt   = ep ? &ep->glowIntensityPct  : &ch->glowIntensityPct;
+        float* pFlareInt  = ep ? &ep->flareIntensityPct : &ch->flareIntensityPct;
+        float* pCoreSize  = ep ? &ep->coreSize          : &ch->coreSize;
+        float* pGlowSize  = ep ? &ep->glowSize          : &ch->glowSize;
+        float* pMasterBr  = ep ? &ep->masterBrightPct   : &ch->masterBrightPct;
 
         float halfW = (cw - 12.0f) * 0.5f;
-        snprintf(buf, sizeof(buf), "%.2fx", ch->shapeAspect);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 13, cx, y, halfW, "Bar/Oval Length", buf, &ch->shapeAspect, 1.0f, 4.5f)) scratchModified = true;
-        snprintf(buf, sizeof(buf), "%+.0f deg", ch->shapeAngleDeg);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 14, cx + halfW + 12.0f, y, halfW, "Shape Angle", buf, &ch->shapeAngleDeg, -90.0f, 90.0f)) scratchModified = true;
-        y += 32.0f;
 
         ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "Pattern:");
         if (ui_button(dl, mp, clicked, cx + 96.0f, y - 3.0f, cw - 96.0f, 20.0f,
-                      k_patternNames[ch->pattern], IM_COL32(38, 46, 56, 255), IM_COL32(58, 72, 86, 255))) {
-            ch->pattern = (ch->pattern + 1) % PATTERN_COUNT;
+                      k_patternNames[*pPattern], IM_COL32(38, 46, 56, 255), IM_COL32(58, 72, 86, 255))) {
+            *pPattern = (*pPattern + 1) % PATTERN_COUNT;
             scratchModified = true;
+            if (g_uiChannel == CH_IR) sync_ir_legacy_from_nvg(ch);
             if (!editingUnit || unitCustomized) save_settings_ini();
         }
         y += 24.0f;
 
         ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "Unit Sync:");
         if (ui_button(dl, mp, clicked, cx + 96.0f, y - 3.0f, cw - 96.0f, 20.0f,
-                      k_syncModeNames[ch->syncMode],
-                      (ch->syncMode != SYNC_INDEPENDENT) ? IM_COL32(45, 110, 78, 255) : IM_COL32(38, 46, 56, 255),
-                      (ch->syncMode != SYNC_INDEPENDENT) ? IM_COL32(62, 145, 102, 255) : IM_COL32(58, 72, 86, 255))) {
-            ch->syncMode = (ch->syncMode + 1) % SYNC_MODE_COUNT;
+                      k_syncModeNames[*pSync],
+                      (*pSync != SYNC_INDEPENDENT) ? IM_COL32(45, 110, 78, 255) : IM_COL32(38, 46, 56, 255),
+                      (*pSync != SYNC_INDEPENDENT) ? IM_COL32(62, 145, 102, 255) : IM_COL32(58, 72, 86, 255))) {
+            *pSync = (*pSync + 1) % SYNC_MODE_COUNT;
             scratchModified = true;
+            if (g_uiChannel == CH_IR) sync_ir_legacy_from_nvg(ch);
             if (!editingUnit || unitCustomized) save_settings_ini();
         }
         y += 25.0f;
 
         float thirdW = (cw - 16.0f) / 3.0f;
-        snprintf(buf, sizeof(buf), "%.2fHz", ch->freqHz);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 1, cx, y, thirdW, "Freq", buf, &ch->freqHz, 0.20f, 5.00f)) scratchModified = true;
-        snprintf(buf, sizeof(buf), "%.0f%%", ch->dutyPct);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 2, cx + thirdW + 8.0f, y, thirdW, "Duty", buf, &ch->dutyPct, 5.0f, 80.0f)) scratchModified = true;
-        snprintf(buf, sizeof(buf), "%.0f%%", ch->afterglowPct);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 3, cx + (thirdW + 8.0f) * 2.0f, y, thirdW, "Trail", buf, &ch->afterglowPct, 0.0f, 100.0f)) scratchModified = true;
+        snprintf(buf, sizeof(buf), "%.2fHz", *pFreq);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 1, cx, y, thirdW, "Freq", buf, pFreq, 0.20f, 5.00f)) scratchModified = true;
+        snprintf(buf, sizeof(buf), "%.0f%%", *pDuty);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 2, cx + thirdW + 8.0f, y, thirdW, "Duty", buf, pDuty, 5.0f, 80.0f)) scratchModified = true;
+        snprintf(buf, sizeof(buf), "%.0f%%", *pTrail);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 3, cx + (thirdW + 8.0f) * 2.0f, y, thirdW, "Trail", buf, pTrail, 0.0f, 100.0f)) scratchModified = true;
         y += 33.0f;
 
         /* Color Presets + Swatch */
         ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "Color Presets:");
         ui_rect_filled(dl, cx + cw - 46.0f, y - 2.0f, cx + cw, y + 15.0f,
-                       IM_COL32(ch->colorR, ch->colorG, ch->colorB, 255), 3.0f);
+                       IM_COL32(*pColR, *pColG, *pColB, 255), 3.0f);
         ui_rect(dl, cx + cw - 46.0f, y - 2.0f, cx + cw, y + 15.0f, IM_COL32(255, 255, 255, 210), 3.0f, 1.0f);
         y += 19.0f;
 
@@ -4249,109 +5188,207 @@ static void draw_live_editor_window(void) {
         for (int p = 0; p < 6; ++p) {
             if (ui_button(dl, mp, clicked, cx + p * (pw + 4.0f), y, pw, 20.0f,
                           k_presets[p].name, IM_COL32(36, 44, 54, 255), IM_COL32(60, 74, 88, 255))) {
-                ch->colorR = k_presets[p].r;
-                ch->colorG = k_presets[p].g;
-                ch->colorB = k_presets[p].b;
+                *pColR = k_presets[p].r;
+                *pColG = k_presets[p].g;
+                *pColB = k_presets[p].b;
                 scratchModified = true;
+                if (g_uiChannel == CH_IR) sync_ir_legacy_from_nvg(ch);
                 if (!editingUnit || unitCustomized) save_settings_ini();
             }
         }
         y += 24.0f;
 
-        float rf = (float)ch->colorR, gf = (float)ch->colorG, bf = (float)ch->colorB;
-        snprintf(buf, sizeof(buf), "%d", ch->colorR);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 4, cx, y, thirdW, "R", buf, &rf, 0.0f, 255.0f)) { ch->colorR = (int)lroundf(rf); scratchModified = true; }
-        snprintf(buf, sizeof(buf), "%d", ch->colorG);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 5, cx + thirdW + 8.0f, y, thirdW, "G", buf, &gf, 0.0f, 255.0f)) { ch->colorG = (int)lroundf(gf); scratchModified = true; }
-        snprintf(buf, sizeof(buf), "%d", ch->colorB);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 6, cx + (thirdW + 8.0f) * 2.0f, y, thirdW, "B", buf, &bf, 0.0f, 255.0f)) { ch->colorB = (int)lroundf(bf); scratchModified = true; }
+        float rf = (float)*pColR, gf = (float)*pColG, bf = (float)*pColB;
+        snprintf(buf, sizeof(buf), "%d", *pColR);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 4, cx, y, thirdW, "R", buf, &rf, 0.0f, 255.0f)) { *pColR = (int)lroundf(rf); scratchModified = true; }
+        snprintf(buf, sizeof(buf), "%d", *pColG);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 5, cx + thirdW + 8.0f, y, thirdW, "G", buf, &gf, 0.0f, 255.0f)) { *pColG = (int)lroundf(gf); scratchModified = true; }
+        snprintf(buf, sizeof(buf), "%d", *pColB);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 6, cx + (thirdW + 8.0f) * 2.0f, y, thirdW, "B", buf, &bf, 0.0f, 255.0f)) { *pColB = (int)lroundf(bf); scratchModified = true; }
         y += 33.0f;
 
-        snprintf(buf, sizeof(buf), "%.0f%%", ch->coreIntensityPct);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 7, cx, y, cw, "Core Flare Intensity", buf, &ch->coreIntensityPct, 0.0f, 300.0f)) scratchModified = true;
+        snprintf(buf, sizeof(buf), "%.0f%%", *pCoreInt);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 7, cx, y, cw, "Core Flare Intensity", buf, pCoreInt, 0.0f, 300.0f)) scratchModified = true;
         y += 31.0f;
 
-        snprintf(buf, sizeof(buf), "%.0f%%", ch->glowIntensityPct);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 8, cx, y, cw, "Outer Glow Intensity", buf, &ch->glowIntensityPct, 0.0f, 300.0f)) scratchModified = true;
+        snprintf(buf, sizeof(buf), "%.0f%%", *pGlowInt);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 8, cx, y, cw, "Outer Glow Intensity", buf, pGlowInt, 0.0f, 300.0f)) scratchModified = true;
         y += 31.0f;
 
-        snprintf(buf, sizeof(buf), "%.0f%%", ch->flareIntensityPct);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 9, cx, y, cw, "Starburst Lens Flare", buf, &ch->flareIntensityPct, 0.0f, 250.0f)) scratchModified = true;
+        snprintf(buf, sizeof(buf), "%.0f%%", *pFlareInt);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 9, cx, y, cw, "Starburst Lens Flare", buf, pFlareInt, 0.0f, 250.0f)) scratchModified = true;
         y += 31.0f;
 
-        snprintf(buf, sizeof(buf), "%.2fx", ch->coreSize);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 10, cx, y, halfW, "Core Size", buf, &ch->coreSize, 0.30f, 3.00f)) scratchModified = true;
-        snprintf(buf, sizeof(buf), "%.2fx", ch->glowSize);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 11, cx + halfW + 12.0f, y, halfW, "Glow Radius", buf, &ch->glowSize, 0.30f, 3.00f)) scratchModified = true;
+        snprintf(buf, sizeof(buf), "%.2fx", *pCoreSize);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 10, cx, y, halfW, "Core Size", buf, pCoreSize, 0.30f, 3.00f)) scratchModified = true;
+        snprintf(buf, sizeof(buf), "%.2fx", *pGlowSize);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 11, cx + halfW + 12.0f, y, halfW, "Glow Radius", buf, pGlowSize, 0.30f, 3.00f)) scratchModified = true;
         y += 31.0f;
 
-        snprintf(buf, sizeof(buf), "%.0f%%", ch->masterBrightPct);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 12, cx, y, cw, "Master Brightness", buf, &ch->masterBrightPct, 10.0f, 250.0f)) scratchModified = true;
+        snprintf(buf, sizeof(buf), "%.0f%%", *pMasterBr);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 12, cx, y, cw, "Master Brightness", buf, pMasterBr, 10.0f, 250.0f)) scratchModified = true;
+
+        if (scratchModified && g_uiChannel == CH_IR) {
+            sync_ir_legacy_from_nvg(ch);
+        }
 
     } else if (g_uiTab == 1) {
-        /* --- TAB 1: 1:1 3D MODULE SHELL (Model, Scale, Body Presets + RGB, Orientation) --- */
-        ui_rect_filled(dl, cx, y, cx + cw, y + 48.0f, IM_COL32(24, 30, 38, 245), 4.0f);
-        ui_rect(dl, cx, y, cx + cw, y + 48.0f, IM_COL32(75, 130, 105, 180), 4.0f, 1.0f);
+        /* --- TAB 1: 1:1 3D MODULE SHELL (Helmet-Skin or Global: Model, Emitter Shape, Body RGB, Scale, Offset, Angles) --- */
+        ui_rect_filled(dl, cx, y, cx + cw, y + 40.0f, IM_COL32(24, 30, 38, 245), 4.0f);
+        ui_rect(dl, cx, y, cx + cw, y + 40.0f, IM_COL32(75, 130, 105, 180), 4.0f, 1.0f);
         snprintf(buf, sizeof(buf), "Active Module [%s]: %s",
-                 k_channelShortNames[g_uiChannel], k_shellNames[ch->shellModel]);
-        ui_text(dl, cx + 8.0f, y + 6.0f, IM_COL32(150, 235, 190, 255), buf);
-        ui_text(dl, cx + 8.0f, y + 26.0f, IM_COL32(190, 212, 226, 255), k_shellSpecNotes[ch->shellModel]);
-        y += 56.0f;
+                 k_channelShortNames[g_uiChannel], k_shellNames[editPhys.shellModel]);
+        ui_text(dl, cx + 8.0f, y + 4.0f, IM_COL32(150, 235, 190, 255), buf);
+        ui_text(dl, cx + 8.0f, y + 21.0f, IM_COL32(190, 212, 226, 255), k_shellSpecNotes[editPhys.shellModel]);
+        y += 45.0f;
 
-        /* Quick 4-Model Selector Row */
-        ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "Select 3D Shell Model:");
-        y += 19.0f;
-        float mw = (cw - 12.0f) / 4.0f;
-        for (int m = 0; m < SHELL_COUNT; ++m) {
-            bool activeM = (ch->shellModel == m);
+        /* Quick 6-Model Selector (Clean 2x3 Grid; auto-pairs physical emitter shape & aspect!) */
+        ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "3D Shell Model (Bound to Helmet Skin; auto-sets Light Shape):");
+        y += 16.0f;
+        static const int k_uiShellOrder[SHELL_COUNT] = {
+            SHELL_NONE, SHELL_VLITE, SHELL_HELSTAR6,
+            SHELL_MANTA, SHELL_TRILOBYTE, SHELL_MS2000
+        };
+        float mw = (cw - 8.0f) / 3.0f;
+        for (int idx = 0; idx < SHELL_COUNT; ++idx) {
+            int m   = k_uiShellOrder[idx];
+            int col = idx % 3;
+            int row = idx / 3;
+            bool activeM = (editPhys.shellModel == m);
             uint32_t bg = activeM ? IM_COL32(46, 128, 86, 255) : IM_COL32(36, 44, 54, 255);
             uint32_t hv = activeM ? IM_COL32(62, 155, 106, 255) : IM_COL32(58, 72, 86, 255);
-            if (ui_button(dl, mp, clicked, cx + m * (mw + 4.0f), y, mw, 23.0f, k_shellShortNames[m], bg, hv)) {
-                ch->shellModel = m;
-                scratchModified = true;
-                if (!editingUnit || unitCustomized) save_settings_ini();
+            if (ui_button(dl, mp, clicked, cx + col * (mw + 4.0f), y + row * 24.0f, mw, 20.0f, k_shellShortNames[m], bg, hv)) {
+                editPhys.shellModel = m;
+                editPhys.shellScale = get_default_shell_scale(m);
+                get_default_shell_light_shape(m, &editPhys.shape, &editPhys.shapeAspect);
+                editPhys.shapeAngleDeg = 0.0f;
+                physModified = true;
             }
         }
-        y += 28.0f;
+        y += 49.0f;
 
-        /* Quick Shell-Only toggle + Recommended Preset */
+        /* Quick Shell-Only toggle (Light) + Recommended Replica Preset (Shell + Light) */
         float halfW = (cw - 8.0f) * 0.5f;
-        bool isShellOnly = (ch->condMode == COND_SHELL_ONLY);
-        if (ui_button(dl, mp, clicked, cx, y, halfW, 22.0f,
-                      isShellOnly ? "Mode: Shell Only (Light OFF)" : "Quick: Attach Shell Only",
+        bool isShellOnly = (g_uiChannel == CH_IR)
+                               ? (!ch->envProf[0].enabled && !ch->envProf[1].enabled && !ch->envProf[2].enabled)
+                               : (ch->condMode == COND_SHELL_ONLY);
+        if (ui_button(dl, mp, clicked, cx, y, halfW, 20.0f,
+                      isShellOnly ? "Light: Shell Only (OFF)" : "Quick: Attach Shell Only",
                       isShellOnly ? IM_COL32(132, 92, 34, 255) : IM_COL32(38, 46, 56, 255),
                       isShellOnly ? IM_COL32(168, 118, 46, 255) : IM_COL32(58, 72, 86, 255))) {
-            ch->condMode = isShellOnly ? ((g_uiChannel == CH_IR) ? COND_NIGHT_NVG : COND_ALWAYS) : COND_SHELL_ONLY;
-            scratchModified = true;
-            if (!editingUnit || unitCustomized) save_settings_ini();
-        }
-        if (ui_button(dl, mp, clicked, cx + halfW + 8.0f, y, halfW, 22.0f,
-                      "Apply Replica Color/Shape",
-                      IM_COL32(42, 96, 128, 255), IM_COL32(58, 124, 162, 255))) {
-            if (ch->shellModel == SHELL_VLITE) {
-                ch->shellColorR = 152; ch->shellColorG = 136; ch->shellColorB = 112;
-                ch->shape = SHAPE_VLITE_CURVED; ch->shapeAspect = 2.65f;
-                ch->shellScale = get_default_shell_scale(SHELL_VLITE);
-            } else if (ch->shellModel == SHELL_HELSTAR6) {
-                ch->shellColorR = 132; ch->shellColorG = 118; ch->shellColorB = 96;
-                ch->shape = SHAPE_ROUND; ch->pattern = PATTERN_DOUBLE_PULSE;
-                ch->shellScale = get_default_shell_scale(SHELL_HELSTAR6);
-            } else if (ch->shellModel == SHELL_MS2000) {
-                ch->shellColorR = 94; ch->shellColorG = 104; ch->shellColorB = 72;
-                ch->shape = SHAPE_ROUND; ch->pattern = PATTERN_SINGLE_BLINK;
-                ch->shellScale = get_default_shell_scale(SHELL_MS2000);
+            if (g_uiChannel == CH_IR) {
+                if (isShellOnly) {
+                    ch->envProf[STROBE_ENV_NIGHT_NVG].enabled = true;
+                } else {
+                    ch->envProf[STROBE_ENV_DAY].enabled          = false;
+                    ch->envProf[STROBE_ENV_NIGHT_NO_NVG].enabled = false;
+                    ch->envProf[STROBE_ENV_NIGHT_NVG].enabled    = false;
+                }
+                sync_ir_legacy_from_nvg(ch);
+            } else {
+                ch->condMode = isShellOnly ? COND_ALWAYS : COND_SHELL_ONLY;
             }
             scratchModified = true;
             if (!editingUnit || unitCustomized) save_settings_ini();
         }
-        y += 30.0f;
+        if (ui_button(dl, mp, clicked, cx + halfW + 8.0f, y, halfW, 20.0f,
+                      "Apply Replica Color/Shape",
+                      IM_COL32(42, 96, 128, 255), IM_COL32(58, 124, 162, 255))) {
+            bool isIrMode = (g_uiChannel == CH_IR)
+                                ? (g_uiStrobeEnv == STROBE_ENV_NIGHT_NVG)
+                                : (ch->condMode == COND_NIGHT_NVG);
+            StrobeLightProfile* dst = (g_uiChannel == CH_IR) ? &ch->envProf[g_uiStrobeEnv] : NULL;
+            int*   dPat  = dst ? &dst->pattern           : &ch->pattern;
+            float* dFreq = dst ? &dst->freqHz            : &ch->freqHz;
+            float* dDuty = dst ? &dst->dutyPct           : &ch->dutyPct;
+            int*   dR    = dst ? &dst->colorR            : &ch->colorR;
+            int*   dG    = dst ? &dst->colorG            : &ch->colorG;
+            int*   dB    = dst ? &dst->colorB            : &ch->colorB;
+            float* dCore = dst ? &dst->coreIntensityPct  : &ch->coreIntensityPct;
+            float* dGlow = dst ? &dst->glowIntensityPct  : &ch->glowIntensityPct;
+            float* dFlar = dst ? &dst->flareIntensityPct : &ch->flareIntensityPct;
+            float* dCSz  = dst ? &dst->coreSize          : &ch->coreSize;
+            float* dGSz  = dst ? &dst->glowSize          : &ch->glowSize;
+            float* dMB   = dst ? &dst->masterBrightPct   : &ch->masterBrightPct;
+
+            get_default_shell_light_shape(editPhys.shellModel, &editPhys.shape, &editPhys.shapeAspect);
+            editPhys.shapeAngleDeg = 0.0f;
+            if (editPhys.shellModel == SHELL_VLITE) {
+                editPhys.shellColorR = 152; editPhys.shellColorG = 136; editPhys.shellColorB = 112;
+                editPhys.shellScale = get_default_shell_scale(SHELL_VLITE);
+                *dCore = 105.0f; *dGlow = 34.0f; *dFlar = 5.0f;
+                *dCSz  = 0.56f;  *dGSz  = 0.48f; *dMB   = 55.0f;
+                if (isIrMode) {
+                    *dR = 218; *dG = 246; *dB = 255;
+                    *dPat = PATTERN_SINGLE_BLINK; *dFreq = 0.80f;
+                } else {
+                    *dR = 95; *dG = 255; *dB = 115;
+                    *dPat = PATTERN_STEADY; *dFreq = 0.80f; *dDuty = 18.0f;
+                }
+            } else if (editPhys.shellModel == SHELL_HELSTAR6) {
+                editPhys.shellColorR = 132; editPhys.shellColorG = 118; editPhys.shellColorB = 96;
+                editPhys.shellScale = get_default_shell_scale(SHELL_HELSTAR6);
+                if (isIrMode) {
+                    *dR = 218; *dG = 246; *dB = 255;
+                    *dPat = PATTERN_DOUBLE_PULSE; *dFreq = 0.68f;
+                } else {
+                    *dR = 95; *dG = 255; *dB = 115;
+                    *dPat = PATTERN_STEADY;
+                }
+            } else if (editPhys.shellModel == SHELL_MANTA) {
+                editPhys.shellColorR = 142; editPhys.shellColorG = 124; editPhys.shellColorB = 96;
+                editPhys.shellScale = get_default_shell_scale(SHELL_MANTA);
+                if (isIrMode) {
+                    *dR = 218; *dG = 246; *dB = 255;
+                    *dPat = PATTERN_SINGLE_BLINK; *dFreq = 0.85f;
+                } else {
+                    *dR = 88; *dG = 255; *dB = 110;
+                    *dPat = PATTERN_STEADY;
+                }
+            } else if (editPhys.shellModel == SHELL_TRILOBYTE) {
+                editPhys.shellColorR = 148; editPhys.shellColorG = 132; editPhys.shellColorB = 104;
+                editPhys.shellScale = get_default_shell_scale(SHELL_TRILOBYTE);
+                if (isIrMode) {
+                    *dR = 218; *dG = 246; *dB = 255;
+                    *dPat = PATTERN_TRIPLE_PULSE; *dFreq = 0.80f;
+                } else {
+                    *dR = 95; *dG = 255; *dB = 115;
+                    *dPat = PATTERN_SINGLE_BLINK; *dFreq = 0.80f;
+                }
+            } else if (editPhys.shellModel == SHELL_MS2000) {
+                editPhys.shellColorR = 94; editPhys.shellColorG = 104; editPhys.shellColorB = 72;
+                editPhys.shellScale = get_default_shell_scale(SHELL_MS2000);
+                *dPat = PATTERN_SINGLE_BLINK; *dFreq = 0.83f;
+                *dR = 218; *dG = 246; *dB = 255;
+            }
+            if (g_uiChannel == CH_IR) sync_ir_legacy_from_nvg(ch);
+            physModified    = true;
+            scratchModified = true;
+            if (!editingUnit || unitCustomized) save_settings_ini();
+        }
+        y += 24.0f;
+
+        /* Integrated Module Light Shape, Length (Aspect) & Shape Angle (Bound to 3D Module / Helmet Skin) */
+        ui_text(dl, cx, y + 1.0f, IM_COL32(150, 220, 185, 255), "Light Shape:");
+        if (ui_button(dl, mp, clicked, cx + 92.0f, y - 2.0f, cw - 92.0f, 19.0f,
+                      k_shapeNames[editPhys.shape], IM_COL32(38, 46, 56, 255), IM_COL32(58, 72, 86, 255))) {
+            editPhys.shape = (editPhys.shape + 1) % SHAPE_COUNT;
+            physModified = true;
+        }
+        y += 22.0f;
+
+        snprintf(buf, sizeof(buf), "%.2fx", editPhys.shapeAspect);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 40, cx, y, halfW, "Bar/Oval Length", buf, &editPhys.shapeAspect, 1.0f, 4.5f)) physModified = true;
+        snprintf(buf, sizeof(buf), "%+.0f deg", editPhys.shapeAngleDeg);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 41, cx + halfW + 8.0f, y, halfW, "Shape Angle", buf, &editPhys.shapeAngleDeg, -90.0f, 90.0f)) physModified = true;
+        y += 31.0f;
 
         /* Body Color Presets + Live Swatch */
         ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "Body Color Presets:");
-        ui_rect_filled(dl, cx + cw - 46.0f, y - 2.0f, cx + cw, y + 15.0f,
-                       IM_COL32(ch->shellColorR, ch->shellColorG, ch->shellColorB, 255), 3.0f);
-        ui_rect(dl, cx + cw - 46.0f, y - 2.0f, cx + cw, y + 15.0f, IM_COL32(255, 255, 255, 210), 3.0f, 1.0f);
-        y += 19.0f;
+        ui_rect_filled(dl, cx + cw - 46.0f, y - 2.0f, cx + cw, y + 13.0f,
+                       IM_COL32(editPhys.shellColorR, editPhys.shellColorG, editPhys.shellColorB, 255), 3.0f);
+        ui_rect(dl, cx + cw - 46.0f, y - 2.0f, cx + cw, y + 13.0f, IM_COL32(255, 255, 255, 210), 3.0f, 1.0f);
+        y += 16.0f;
 
         static const struct { const char* name; int r, g, b; } k_bodyPresets[6] = {
             { "Tan",    152, 136, 112 },
@@ -4363,71 +5400,95 @@ static void draw_live_editor_window(void) {
         };
         float pw = (cw - 20.0f) / 6.0f;
         for (int p = 0; p < 6; ++p) {
-            if (ui_button(dl, mp, clicked, cx + p * (pw + 4.0f), y, pw, 21.0f,
+            if (ui_button(dl, mp, clicked, cx + p * (pw + 4.0f), y, pw, 19.0f,
                           k_bodyPresets[p].name, IM_COL32(36, 44, 54, 255), IM_COL32(60, 74, 88, 255))) {
-                ch->shellColorR = k_bodyPresets[p].r;
-                ch->shellColorG = k_bodyPresets[p].g;
-                ch->shellColorB = k_bodyPresets[p].b;
-                scratchModified = true;
-                if (!editingUnit || unitCustomized) save_settings_ini();
+                editPhys.shellColorR = k_bodyPresets[p].r;
+                editPhys.shellColorG = k_bodyPresets[p].g;
+                editPhys.shellColorB = k_bodyPresets[p].b;
+                physModified = true;
             }
         }
-        y += 26.0f;
+        y += 22.0f;
 
         /* Body RGB Selector Sliders */
         float thirdW = (cw - 16.0f) / 3.0f;
-        float srf = (float)ch->shellColorR, sgf = (float)ch->shellColorG, sbf = (float)ch->shellColorB;
-        snprintf(buf, sizeof(buf), "%d", ch->shellColorR);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 30, cx, y, thirdW, "Body R", buf, &srf, 0.0f, 255.0f)) { ch->shellColorR = (int)lroundf(srf); scratchModified = true; }
-        snprintf(buf, sizeof(buf), "%d", ch->shellColorG);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 31, cx + thirdW + 8.0f, y, thirdW, "Body G", buf, &sgf, 0.0f, 255.0f)) { ch->shellColorG = (int)lroundf(sgf); scratchModified = true; }
-        snprintf(buf, sizeof(buf), "%d", ch->shellColorB);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 32, cx + (thirdW + 8.0f) * 2.0f, y, thirdW, "Body B", buf, &sbf, 0.0f, 255.0f)) { ch->shellColorB = (int)lroundf(sbf); scratchModified = true; }
-        y += 38.0f;
+        float srf = (float)editPhys.shellColorR, sgf = (float)editPhys.shellColorG, sbf = (float)editPhys.shellColorB;
+        snprintf(buf, sizeof(buf), "%d", editPhys.shellColorR);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 30, cx, y, thirdW, "Body R", buf, &srf, 0.0f, 255.0f)) { editPhys.shellColorR = (int)lroundf(srf); physModified = true; }
+        snprintf(buf, sizeof(buf), "%d", editPhys.shellColorG);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 31, cx + thirdW + 8.0f, y, thirdW, "Body G", buf, &sgf, 0.0f, 255.0f)) { editPhys.shellColorG = (int)lroundf(sgf); physModified = true; }
+        snprintf(buf, sizeof(buf), "%d", editPhys.shellColorB);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 32, cx + (thirdW + 8.0f) * 2.0f, y, thirdW, "Body B", buf, &sbf, 0.0f, 255.0f)) { editPhys.shellColorB = (int)lroundf(sbf); physModified = true; }
+        y += 31.0f;
 
-        /* Scale & 3D Orientation Sliders */
-        snprintf(buf, sizeof(buf), "%.2fx", ch->shellScale);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 33, cx, y, cw, "Module Scale (Auto-Fit to Helmet Dome)", buf, &ch->shellScale, 0.50f, 2.00f)) scratchModified = true;
-        y += 38.0f;
+        /* Scale Slider */
+        snprintf(buf, sizeof(buf), "%.2fx", editPhys.shellScale);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 33, cx, y, cw, "Module Scale (Auto-Fit to Helmet Dome)", buf, &editPhys.shellScale, 0.50f, 2.00f)) physModified = true;
+        y += 31.0f;
 
-        snprintf(buf, sizeof(buf), "%+.0f deg", ch->shellYawDeg);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 34, cx, y, cw, "Yaw (Spin Around Helmet Surface)", buf, &ch->shellYawDeg, -180.0f, 180.0f)) scratchModified = true;
-        y += 38.0f;
+        /* 3D Position Offset Sliders (Synced 1:1 with Light Source!) */
+        ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), "3D Position Offset (Moves Module + Light Source Together):");
+        y += 16.0f;
 
-        snprintf(buf, sizeof(buf), "%+.0f deg", ch->shellPitchDeg);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 35, cx, y, cw, "Pitch (Tilt Forward / Back)", buf, &ch->shellPitchDeg, -90.0f, 90.0f)) scratchModified = true;
-        y += 38.0f;
+        snprintf(buf, sizeof(buf), "%+.1f cm", editPhys.upCm);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 34, cx, y, cw, "Up / Down (+Up / -Down)", buf, &editPhys.upCm, -15.0f, 15.0f)) physModified = true;
+        y += 30.0f;
 
-        snprintf(buf, sizeof(buf), "%+.0f deg", ch->shellRollDeg);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 36, cx, y, cw, "Roll (Bank Left / Right)", buf, &ch->shellRollDeg, -90.0f, 90.0f)) scratchModified = true;
-        y += 40.0f;
+        snprintf(buf, sizeof(buf), "%+.1f cm", editPhys.sideCm);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 35, cx, y, cw, "Left / Right (+Left / -Right)", buf, &editPhys.sideCm, -15.0f, 15.0f)) physModified = true;
+        y += 30.0f;
+
+        snprintf(buf, sizeof(buf), "%+.1f cm", editPhys.fwdCm);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 36, cx, y, cw, "Forward / Back (+Fwd / -Back)", buf, &editPhys.fwdCm, -15.0f, 15.0f)) physModified = true;
+        y += 31.0f;
+
+        /* 3-Column Orientation Sliders (Yaw / Pitch / Roll) */
+        snprintf(buf, sizeof(buf), "%+.1fd", editPhys.shellYawDeg);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 37, cx, y, thirdW, "Yaw", buf, &editPhys.shellYawDeg, -180.0f, 180.0f)) physModified = true;
+        snprintf(buf, sizeof(buf), "%+.1fd", editPhys.shellPitchDeg);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 38, cx + thirdW + 8.0f, y, thirdW, "Tilt", buf, &editPhys.shellPitchDeg, -90.0f, 90.0f)) physModified = true;
+        snprintf(buf, sizeof(buf), "%+.1fd", editPhys.shellRollDeg);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 39, cx + (thirdW + 8.0f) * 2.0f, y, thirdW, "Roll", buf, &editPhys.shellRollDeg, -90.0f, 90.0f)) physModified = true;
+        y += 33.0f;
 
         if (ui_checkbox(dl, mp, clicked, cx, y, cw, "Auto-Skip IR 3D Shell if Helmet Has Built-in Strobe", &g_optAutoSkipBuiltIn)) {
             save_settings_ini();
         }
-        y += 26.0f;
+        y += 22.0f;
 
-        if (ui_button(dl, mp, clicked, cx, y, cw, 24.0f, "Reset Module Scale (DK2 Fit) & Orientation (0 deg)",
+        if (ui_button(dl, mp, clicked, cx, y, halfW, 21.0f, "Zero Offset (0 cm)",
                       IM_COL32(42, 50, 60, 255), IM_COL32(62, 74, 88, 255))) {
-            ch->shellScale = get_default_shell_scale(ch->shellModel);
-            ch->shellYawDeg = ch->shellPitchDeg = ch->shellRollDeg = 0.0f;
-            scratchModified = true;
-            if (!editingUnit || unitCustomized) save_settings_ini();
+            editPhys.upCm = editPhys.sideCm = editPhys.fwdCm = 0.0f;
+            physModified = true;
         }
-        y += 28.0f;
-        ui_text(dl, cx, y, IM_COL32(150, 172, 188, 255),
-                "Tip: Internal LEDs lock to 3D shells; dead units keep shells unlit.");
+        if (ui_button(dl, mp, clicked, cx + halfW + 8.0f, y, halfW, 21.0f, "Reset Shape/Scale/Angles",
+                      IM_COL32(42, 50, 60, 255), IM_COL32(62, 74, 88, 255))) {
+            editPhys.shellScale = get_default_shell_scale(editPhys.shellModel);
+            editPhys.shellYawDeg = editPhys.shellPitchDeg = editPhys.shellRollDeg = 0.0f;
+            get_default_shell_light_shape(editPhys.shellModel, &editPhys.shape, &editPhys.shapeAspect);
+            editPhys.shapeAngleDeg = 0.0f;
+            physModified = true;
+        }
+        y += 24.0f;
+        if (g_uiChannel == CH_IR && g_selInfo.hasSelected && g_selInfo.hasBuiltInStrobe &&
+            g_optAutoSkipBuiltIn && !(editingSkin && skinCustomized)) {
+            ui_text(dl, cx, y, IM_COL32(255, 205, 110, 255),
+                    "Note: Built-in IR strobe auto-skipped (Bind to Skin or uncheck Auto-Skip).");
+        } else {
+            ui_text(dl, cx, y, IM_COL32(150, 172, 188, 255),
+                    "Module, Shape & Offsets bind to Helmet Skin; Light/Color binds to Unit.");
+        }
 
     } else if (g_uiTab == 2) {
-        /* --- TAB 2: 3D OFFSET & KHM SCANNER (Global or Selected Unit) --- */
-        ui_rect_filled(dl, cx, y, cx + cw, y + 106.0f, IM_COL32(24, 30, 38, 245), 4.0f);
-        ui_rect(dl, cx, y, cx + cw, y + 106.0f, IM_COL32(75, 130, 105, 180), 4.0f, 1.0f);
+        /* --- TAB 2: 3D OFFSET & KHM SCANNER (Helmet-Skin or Global) --- */
+        ui_rect_filled(dl, cx, y, cx + cw, y + 108.0f, IM_COL32(24, 30, 38, 245), 4.0f);
+        ui_rect(dl, cx, y, cx + cw, y + 108.0f, IM_COL32(75, 130, 105, 180), 4.0f, 1.0f);
 
-        snprintf(buf, sizeof(buf), "Selected Operator KHM Telemetry  [%s]", k_channelShortNames[g_uiChannel]);
+        snprintf(buf, sizeof(buf), "Selected Operator Helmet Skin Telemetry  [%s]", k_channelShortNames[g_uiChannel]);
         ui_text(dl, cx + 8.0f, y + 6.0f, IM_COL32(150, 235, 190, 255), buf);
         if (g_selInfo.hasSelected) {
-            snprintf(buf, sizeof(buf), "Unit: %s  |  Mesh: %s%s%s", g_selInfo.unitKey, g_selInfo.helmetBaseName,
-                     g_selInfo.hasCoverOverlay ? " (+Cover)" : "",
+            snprintf(buf, sizeof(buf), "Unit: %s  |  Skin: %s%s", g_selInfo.unitKey,
+                     g_selInfo.helmetSkinKey[0] ? g_selInfo.helmetSkinKey : g_selInfo.helmetBaseName,
                      g_selInfo.hasBuiltInStrobe ? " [Built-in IR]" : "");
             ui_text(dl, cx + 8.0f, y + 26.0f, IM_COL32(235, 242, 248, 255), buf);
             snprintf(buf, sizeof(buf), "Auto-Scan (cm): Up %.1f | Side %.1f | Back %.1f  (R=%.0fmm)",
@@ -4436,68 +5497,83 @@ static void draw_live_editor_window(void) {
                      g_selInfo.scannedAnchor[g_uiChannel].z * 100.0f,
                      g_selInfo.domeRadiusMm);
             ui_text(dl, cx + 8.0f, y + 46.0f, IM_COL32(185, 210, 225, 255), buf);
-            snprintf(buf, sizeof(buf), "Auto V-Lite Slots: %d  |  KHM Override: %s",
-                     g_selInfo.autoVisCount,
-                     g_selInfo.hasModelOverride[g_uiChannel] ? "ACTIVE" : "None");
+            const char* ovStatus = g_selInfo.hasSkinShellOverride[g_uiChannel] ? "SKIN BOUND (3D+Offset)"
+                                 : (g_selInfo.hasModelOverride[g_uiChannel]     ? "OFFSET ONLY"
+                                                                                : "Inheriting Global");
+            snprintf(buf, sizeof(buf), "Auto V-Lite Slots: %d  |  Skin Binding: %s",
+                     g_selInfo.autoVisCount, ovStatus);
             ui_text(dl, cx + 8.0f, y + 66.0f, IM_COL32(170, 225, 195, 255), buf);
-            snprintf(buf, sizeof(buf), "Unit State: IR=%s | Vis#1=%s | Vis#2=%s",
+            snprintf(buf, sizeof(buf), "Unit Light State: IR=%s | Vis#1=%s | Vis#2=%s",
                      (g_selInfo.unitChMask & (1u << CH_IR))   ? "ON" : "OFF",
                      (g_selInfo.unitChMask & (1u << CH_VIS1)) ? "ON" : "OFF",
                      (g_selInfo.unitChMask & (1u << CH_VIS2)) ? "ON" : "OFF");
             ui_text(dl, cx + 8.0f, y + 86.0f, IM_COL32(180, 218, 238, 255), buf);
         } else {
             ui_text(dl, cx + 8.0f, y + 40.0f, IM_COL32(175, 185, 195, 255),
-                    "Select an operator in-mission to inspect their .khm helmet.");
+                    "Select an operator in-mission to inspect their helmet skin.");
         }
         y += 116.0f;
 
-        snprintf(buf, sizeof(buf), "%s %s 3D Fine-Tune Offset (Head-Bone Local):",
-                 editingUnit ? g_selInfo.unitKey : "Global", k_channelShortNames[g_uiChannel]);
+        snprintf(buf, sizeof(buf), "%s %s 3D Fine-Tune Position & Tilt/Yaw (Synced w/ Light):",
+                 editingSkin ? shortSkin : "Global", k_channelShortNames[g_uiChannel]);
         ui_text(dl, cx, y, IM_COL32(150, 220, 185, 255), buf);
-        y += 22.0f;
+        y += 19.0f;
 
-        snprintf(buf, sizeof(buf), "%+.1f cm", ch->offsetUpCm);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 20, cx, y, cw, "Up / Down (+Up / -Down)", buf, &ch->offsetUpCm, -15.0f, 15.0f)) scratchModified = true;
-        y += 38.0f;
+        snprintf(buf, sizeof(buf), "%+.1f cm", editPhys.upCm);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 20, cx, y, cw, "Up / Down (+Up / -Down)", buf, &editPhys.upCm, -15.0f, 15.0f)) physModified = true;
+        y += 33.0f;
 
-        snprintf(buf, sizeof(buf), "%+.1f cm", ch->offsetSideCm);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 21, cx, y, cw, "Left / Right (+Left / -Right)", buf, &ch->offsetSideCm, -15.0f, 15.0f)) scratchModified = true;
-        y += 38.0f;
+        snprintf(buf, sizeof(buf), "%+.1f cm", editPhys.sideCm);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 21, cx, y, cw, "Left / Right (+Left / -Right)", buf, &editPhys.sideCm, -15.0f, 15.0f)) physModified = true;
+        y += 33.0f;
 
-        snprintf(buf, sizeof(buf), "%+.1f cm", ch->offsetFwdCm);
-        if (ui_slider_float(dl, mp, lmbDown, clicked, 22, cx, y, cw, "Forward / Back (+Fwd / -Back)", buf, &ch->offsetFwdCm, -15.0f, 15.0f)) scratchModified = true;
-        y += 42.0f;
+        snprintf(buf, sizeof(buf), "%+.1f cm", editPhys.fwdCm);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 22, cx, y, cw, "Forward / Back (+Fwd / -Back)", buf, &editPhys.fwdCm, -15.0f, 15.0f)) physModified = true;
+        y += 34.0f;
 
-        snprintf(buf, sizeof(buf), "Zero %s 3D Offset (Pure KHM Auto-Scan)", k_channelShortNames[g_uiChannel]);
-        if (ui_button(dl, mp, clicked, cx, y, cw, 24.0f, buf,
+        snprintf(buf, sizeof(buf), "%+.1f deg", editPhys.shellYawDeg);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 23, cx, y, cw, "Yaw (Spin Around Helmet Surface)", buf, &editPhys.shellYawDeg, -180.0f, 180.0f)) physModified = true;
+        y += 33.0f;
+
+        snprintf(buf, sizeof(buf), "%+.1f deg", editPhys.shellPitchDeg);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 24, cx, y, cw, "Pitch / Tilt (Forward / Back)", buf, &editPhys.shellPitchDeg, -90.0f, 90.0f)) physModified = true;
+        y += 33.0f;
+
+        snprintf(buf, sizeof(buf), "%+.1f deg", editPhys.shellRollDeg);
+        if (ui_slider_float(dl, mp, lmbDown, clicked, 25, cx, y, cw, "Roll / Bank (Left / Right)", buf, &editPhys.shellRollDeg, -90.0f, 90.0f)) physModified = true;
+        y += 36.0f;
+
+        float halfW2 = (cw - 8.0f) * 0.5f;
+        if (ui_button(dl, mp, clicked, cx, y, halfW2, 23.0f, "Zero Offset (0 cm)",
                       IM_COL32(42, 50, 60, 255), IM_COL32(62, 74, 88, 255))) {
-            ch->offsetUpCm = ch->offsetSideCm = ch->offsetFwdCm = 0.0f;
-            scratchModified = true;
-            if (!editingUnit || unitCustomized) save_settings_ini();
+            editPhys.upCm = editPhys.sideCm = editPhys.fwdCm = 0.0f;
+            physModified = true;
         }
-        y += 30.0f;
+        if (ui_button(dl, mp, clicked, cx + halfW2 + 8.0f, y, halfW2, 23.0f, "Zero Yaw/Tilt/Roll (0 deg)",
+                      IM_COL32(42, 50, 60, 255), IM_COL32(62, 74, 88, 255))) {
+            editPhys.shellYawDeg = editPhys.shellPitchDeg = editPhys.shellRollDeg = 0.0f;
+            physModified = true;
+        }
+        y += 28.0f;
 
-        if (!editingUnit && g_selInfo.hasSelected && g_selInfo.hasHelmet && g_selInfo.helmetBaseName[0]) {
-            snprintf(buf, sizeof(buf), "Bake %s Offset into Selected Helmet .khm", k_channelShortNames[g_uiChannel]);
+        if (!editingSkin && hasSelSkin) {
+            snprintf(buf, sizeof(buf), "Bake Global %s 3D/Offset into Selected Skin", k_channelShortNames[g_uiChannel]);
             if (ui_button(dl, mp, clicked, cx, y, cw, 24.0f, buf,
                           IM_COL32(45, 110, 78, 255), IM_COL32(62, 145, 102, 255))) {
-                const ModelOffsetOverride* prev = find_model_override(g_uiChannel, g_selInfo.helmetBaseName);
-                float nu = (prev ? prev->upCm   : 0.0f) + ch->offsetUpCm;
-                float ns = (prev ? prev->sideCm : 0.0f) + ch->offsetSideCm;
-                float nf = (prev ? prev->fwdCm  : 0.0f) + ch->offsetFwdCm;
-                set_model_override(g_uiChannel, g_selInfo.helmetBaseName, nu, ns, nf);
-                ch->offsetUpCm = ch->offsetSideCm = ch->offsetFwdCm = 0.0f;
+                set_skin_shell_override(g_uiChannel, g_selInfo.helmetSkinKey, &editPhys);
+                g_ch[g_uiChannel].offsetUpCm = g_ch[g_uiChannel].offsetSideCm = g_ch[g_uiChannel].offsetFwdCm = 0.0f;
                 save_settings_ini();
             }
-            y += 29.0f;
+            y += 28.0f;
             if (g_selInfo.hasModelOverride[g_uiChannel]) {
-                snprintf(buf, sizeof(buf), "Remove %s Override for Selected .khm", k_channelShortNames[g_uiChannel]);
+                snprintf(buf, sizeof(buf), "Remove %s Binding for Selected Helmet Skin", k_channelShortNames[g_uiChannel]);
                 if (ui_button(dl, mp, clicked, cx, y, cw, 24.0f, buf,
                               IM_COL32(115, 48, 48, 255), IM_COL32(155, 62, 62, 255))) {
+                    remove_model_override(g_uiChannel, g_selInfo.helmetSkinKey);
                     remove_model_override(g_uiChannel, g_selInfo.helmetBaseName);
                     save_settings_ini();
                 }
-                y += 29.0f;
+                y += 28.0f;
             }
         }
 
@@ -4513,8 +5589,8 @@ static void draw_live_editor_window(void) {
         }
 
     } else {
-        /* --- TAB 2: SHARED FILTERS & DEDICATED KEYBINDS --- */
-        ui_checkbox(dl, mp, clicked, cx, y, cw, "Enable IR Strobe Channel", &g_ch[CH_IR].enabled); y += 22.0f;
+        /* --- TAB 3: SHARED FILTERS & DEDICATED KEYBINDS --- */
+        ui_checkbox(dl, mp, clicked, cx, y, cw, "Enable IR/Visible Strobe Channel", &g_ch[CH_IR].enabled); y += 22.0f;
         ui_checkbox(dl, mp, clicked, cx, y, cw, "Enable Visible #1 (Primary V-Lite)", &g_ch[CH_VIS1].enabled); y += 22.0f;
         ui_checkbox(dl, mp, clicked, cx, y, cw, "Enable Visible #2 (Secondary V-Lite)", &g_ch[CH_VIS2].enabled); y += 22.0f;
         if (ui_checkbox(dl, mp, clicked, cx, y, cw, "Visible Strobes ON at Mission Start (Default: OFF)", &g_optVisStartOn)) {
@@ -4542,7 +5618,7 @@ static void draw_live_editor_window(void) {
 
         char kName[32];
         vk_to_name(g_optKeyIrToggle, kName, sizeof(kName));
-        snprintf(buf, sizeof(buf), "Dedicated IR Strobe On/Off Key:  [ %s ]", (g_uiCaptureKeyTarget == 1) ? "Press Key..." : kName);
+        snprintf(buf, sizeof(buf), "Dedicated IR/Visible Strobe On/Off Key:  [ %s ]", (g_uiCaptureKeyTarget == 1) ? "Press Key..." : kName);
         if (ui_button(dl, mp, clicked, cx, y, cw, 23.0f, buf, IM_COL32(38, 46, 56, 255), IM_COL32(58, 72, 86, 255))) {
             g_uiCaptureKeyTarget = 1;
         }
@@ -4576,34 +5652,73 @@ static void draw_live_editor_window(void) {
         }
         y += 32.0f;
 
-        if (ui_button(dl, mp, clicked, cx, y, cw, 25.0f, "Reset All Channels & Unit Profiles to Defaults",
+        if (ui_button(dl, mp, clicked, cx, y, cw, 25.0f, "Reset All Channels, Unit Profiles & Helmet Skins",
                       IM_COL32(115, 45, 45, 255), IM_COL32(160, 58, 58, 255))) {
             reset_all_defaults();
         }
     }
 
-    /* Auto-promote scratch edits in Unit Scope into a custom UnitProfile immediately */
+    /* Commit Physical 3D Module / Offset edits immediately to Helmet Skin or Global */
+    if (physModified) {
+        if (editingSkin) {
+            set_skin_shell_override(g_uiChannel, g_selInfo.helmetSkinKey, &editPhys);
+        } else {
+            StrobeChannel* g = &g_ch[g_uiChannel];
+            g->shellModel    = editPhys.shellModel;
+            g->shellScale    = editPhys.shellScale;
+            g->shellYawDeg   = editPhys.shellYawDeg;
+            g->shellPitchDeg = editPhys.shellPitchDeg;
+            g->shellRollDeg  = editPhys.shellRollDeg;
+            g->shellColorR   = editPhys.shellColorR;
+            g->shellColorG   = editPhys.shellColorG;
+            g->shellColorB   = editPhys.shellColorB;
+            g->shape         = editPhys.shape;
+            g->shapeAspect   = editPhys.shapeAspect;
+            g->shapeAngleDeg = editPhys.shapeAngleDeg;
+            g->offsetUpCm    = editPhys.upCm;
+            g->offsetSideCm  = editPhys.sideCm;
+            g->offsetFwdCm   = editPhys.fwdCm;
+        }
+        /* Save immediately on button clicks (sliders save automatically on mouse release) */
+        if (g_uiActiveSlider < 0) save_settings_ini();
+    }
+
+    /* Auto-promote scratch light edits in Unit Scope into a custom UnitProfile immediately */
     if (editingUnit && !unitCustomized && scratchModified) {
         activeUp = get_or_create_unit_profile(g_selInfo.unitKey, g_selInfo.unitIsPersistent);
         if (activeUp) {
             activeUp->chCfg[g_uiChannel]    = scratchCfg;
             activeUp->chCustom[g_uiChannel] = true;
-            save_settings_ini();
+            if (g_uiActiveSlider < 0) save_settings_ini();
         }
     }
 
     /* Footer status bar */
-    snprintf(buf, sizeof(buf), "IR: %s | Vis: %s | Mode: %s | Unit Profiles: %d",
+    snprintf(buf, sizeof(buf), "IR: %s | Vis: %s | Mode: %s | Units: %d | Skins: %d",
              (g_ch[CH_IR].enabled && g_missionIrOn) ? "ON" : "OFF",
              ((g_ch[CH_VIS1].enabled || g_ch[CH_VIS2].enabled) && g_missionVisOn) ? "ON" : "OFF",
              k_visPolicyShortNames[g_optVisSlotPolicy],
-             g_unitProfileCount);
+             g_unitProfileCount,
+             count_total_skin_overrides());
     ui_text(dl, cx, wy + winH - 22.0f, IM_COL32(145, 165, 180, 255), buf);
 }
 
 /* =========================================================================
  * Events: Frame Input Polling, Map Load Reset, Esc Menu Button
  * ========================================================================= */
+
+static void toggle_live_editor_window(void) {
+    g_uiOpen = !g_uiOpen;
+    if (g_uiOpen) {
+        const void* sel = (g_ppGameInput && *g_ppGameInput && g_fnGetSelectedHuman)
+                              ? g_fnGetSelectedHuman(*g_ppGameInput)
+                              : NULL;
+        bool hasSel  = (sel != NULL) || g_selInfo.hasSelected;
+        g_uiEditUnit = hasSel;
+        g_uiEditSkin = hasSel;
+        g_uiStrobeEnv = g_liveStrobeEnv;
+    }
+}
 
 static bool is_game_menu_open(void) {
     if (!g_ppGameGUI || !*g_ppGameGUI || !g_fnIsAnyMenuOpened) return false;
@@ -4618,6 +5733,10 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
     if (!running) {
         g_uiOpen = false;
         g_uiCaptureKeyTarget = 0;
+        if (g_uiCapturing && g_api->CaptureGameInput) {
+            g_api->CaptureGameInput(0);
+            g_uiCapturing = false;
+        }
         return;
     }
 
@@ -4685,7 +5804,7 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
         /* Live Editor Window hotkey */
         if (g_optKeyEditorToggle > 0) {
             bool down = (GetAsyncKeyState(g_optKeyEditorToggle) & 0x8000) != 0;
-            if (down && !g_prevKeyEditor) g_uiOpen = !g_uiOpen;
+            if (down && !g_prevKeyEditor) toggle_live_editor_window();
             g_prevKeyEditor = down;
         } else {
             g_prevKeyEditor = false;
@@ -4693,7 +5812,18 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
     }
 
     if (g_uiOpen) {
+        Vec2 mp = { -1.0f, -1.0f };
+        bool hasMp = get_mouse_pos_client(&mp);
+        bool wantCap = (g_uiCaptureKeyTarget != 0) || g_uiDragging || (g_uiActiveSlider >= 0) ||
+                       (hasMp && pt_in_rect(mp, g_uiPos.x, g_uiPos.y, g_uiPos.x + k_uiWinW, g_uiPos.y + k_uiWinH));
+        if (wantCap != g_uiCapturing && g_api->CaptureGameInput) {
+            g_api->CaptureGameInput(wantCap ? 1 : 0);
+            g_uiCapturing = wantCap;
+        }
         draw_live_editor_window();
+    } else if (g_uiCapturing && g_api->CaptureGameInput) {
+        g_api->CaptureGameInput(0);
+        g_uiCapturing = false;
     }
 }
 
@@ -4716,7 +5846,7 @@ static void on_map_loaded(const DK2ML_Event* ev, void* user) {
 
 static void on_esc_menu_button(void* item, float x, float y, void* user) {
     (void)item; (void)x; (void)y; (void)user;
-    g_uiOpen = !g_uiOpen;
+    toggle_live_editor_window();
 }
 
 /* =========================================================================
@@ -4736,8 +5866,8 @@ static void on_opt_reset_clicked(const DK2ML_Option* opt, void* user) {
 static void register_options(void) {
     DK2ML_Option opts[] = {
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_HEADER, .label = "[ 1 ] Master Channels & Filters" },
-        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_BOOL,   .label = "Enable IR Strobe Channel",
-          .tooltip = "Master toggle for top-rear Helmet IR Strobes (True IR / NVG default).",
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_BOOL,   .label = "Enable IR/Visible Strobe Channel",
+          .tooltip = "Master toggle for top-rear Helmet IR/Visible Strobe (independent Day, Night NVG Off, and Night NVG On profiles).",
           .value = &g_ch[CH_IR].enabled, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_BOOL,   .label = "Enable Visible #1 (Primary V-Lite)",
           .tooltip = "Independent visible-spectrum helmet light (default: Tactical Green V-Lite Bar on rear flank, works day & night).",
@@ -4765,8 +5895,8 @@ static void register_options(void) {
           .value = &g_optOccludeWalls, .onChange = on_opt_changed },
 
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_HEADER, .label = "[ 2 ] Dedicated Keybinds" },
-        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_KEY,    .label = "IR Strobe On/Off Key",
-          .tooltip = "Dedicated keybind to toggle Helmet IR Strobes On/Off mid-mission (default: I).",
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_KEY,    .label = "IR/Visible Strobe On/Off Key",
+          .tooltip = "Dedicated keybind to toggle Helmet IR/Visible Strobe On/Off mid-mission (default: I).",
           .value = &g_optKeyIrToggle, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_KEY,    .label = "Visible Strobe On/Off Key",
           .tooltip = "Dedicated keybind to toggle Visible V-Lite Strobes (#1 & #2) On/Off mid-mission (default: O).",
@@ -4778,31 +5908,45 @@ static void register_options(void) {
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_KEY,    .label = "Live Editor Window Hotkey",
           .value = &g_optKeyEditorToggle, .onChange = on_opt_changed },
 
-        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_HEADER, .label = "[ 3 ] IR Strobe Settings" },
-        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "IR 3D Module Shell",
-          .tooltip = "Attach a 1:1 physical 3D module on the helmet crown (HEL-STAR 6, MS-2000, V-Lite, or None for Light Only).",
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_HEADER, .label = "[ 3 ] IR/Visible Crown Strobe (Night NVG On)" },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Crown 3D Module Shell",
+          .tooltip = "Attach a 1:1 physical 3D module on the helmet crown (HEL-STAR 6, Manta, Trilobyte, V-Lite, MS-2000, or None).",
           .value = &g_ch[CH_IR].shellModel, .choices = k_shellNames, .choiceCount = SHELL_COUNT, .onChange = on_opt_changed },
-        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "IR Visibility Condition",
-          .value = &g_ch[CH_IR].condMode, .choices = k_condNames, .choiceCount = COND_COUNT, .onChange = on_opt_changed },
-        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "IR Light Shape",
-          .tooltip = "Select IR emitter shape: Round/Dome (Hel-Star 6), V-Lite Bar, Curved V-Lite, Oval Diffuser, or Dual-LED.",
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_BOOL,   .label = "Crown Emit in Day",
+          .value = &g_ch[CH_IR].envProf[STROBE_ENV_DAY].enabled, .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_BOOL,   .label = "Crown Emit in Night (NVG Off)",
+          .value = &g_ch[CH_IR].envProf[STROBE_ENV_NIGHT_NO_NVG].enabled, .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_BOOL,   .label = "Crown Emit in Night (NVG On)",
+          .value = &g_ch[CH_IR].envProf[STROBE_ENV_NIGHT_NVG].enabled, .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Crown Light Shape",
+          .tooltip = "Select emitter shape: Round/Dome, V-Lite Bar, Curved V-Lite, Oval Diffuser, or Dual-LED.",
           .value = &g_ch[CH_IR].shape, .choices = k_shapeNames, .choiceCount = SHAPE_COUNT, .onChange = on_opt_changed },
-        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "IR Pattern",
-          .value = &g_ch[CH_IR].pattern, .choices = k_patternNames, .choiceCount = PATTERN_COUNT, .onChange = on_opt_changed },
-        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "IR Unit Sync",
-          .value = &g_ch[CH_IR].syncMode, .choices = k_syncModeNames, .choiceCount = SYNC_MODE_COUNT, .onChange = on_opt_changed },
-        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_FLOAT,  .label = "IR Frequency (Hz)",
-          .value = &g_ch[CH_IR].freqHz, .min = 0.20f, .max = 5.00f, .format = "%.2f Hz", .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Crown Night NVG Pattern",
+          .value = &g_ch[CH_IR].envProf[STROBE_ENV_NIGHT_NVG].pattern, .choices = k_patternNames, .choiceCount = PATTERN_COUNT, .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Crown Night NVG Sync",
+          .value = &g_ch[CH_IR].envProf[STROBE_ENV_NIGHT_NVG].syncMode, .choices = k_syncModeNames, .choiceCount = SYNC_MODE_COUNT, .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_FLOAT,  .label = "Crown Night NVG Freq (Hz)",
+          .value = &g_ch[CH_IR].envProf[STROBE_ENV_NIGHT_NVG].freqHz, .min = 0.20f, .max = 5.00f, .format = "%.2f Hz", .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_INT,    .label = "Crown Night NVG Color R",
+          .value = &g_ch[CH_IR].envProf[STROBE_ENV_NIGHT_NVG].colorR, .min = 0.0f, .max = 255.0f, .format = "%d", .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_INT,    .label = "Crown Night NVG Color G",
+          .value = &g_ch[CH_IR].envProf[STROBE_ENV_NIGHT_NVG].colorG, .min = 0.0f, .max = 255.0f, .format = "%d", .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_INT,    .label = "Crown Night NVG Color B",
+          .value = &g_ch[CH_IR].envProf[STROBE_ENV_NIGHT_NVG].colorB, .min = 0.0f, .max = 255.0f, .format = "%d", .onChange = on_opt_changed },
 
-        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_HEADER, .label = "[ 4 ] Visible #1 (Primary V-Lite)" },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_HEADER, .label = "[ 4 ] Visible / Flank #1 Settings" },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #1 3D Module Shell",
           .value = &g_ch[CH_VIS1].shellModel, .choices = k_shellNames, .choiceCount = SHELL_COUNT, .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #1 Visibility Condition",
+          .value = &g_ch[CH_VIS1].condMode, .choices = k_condNames, .choiceCount = COND_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #1 Shape",
           .value = &g_ch[CH_VIS1].shape, .choices = k_shapeNames, .choiceCount = SHAPE_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #1 Pattern",
           .value = &g_ch[CH_VIS1].pattern, .choices = k_patternNames, .choiceCount = PATTERN_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #1 Unit Sync",
           .value = &g_ch[CH_VIS1].syncMode, .choices = k_syncModeNames, .choiceCount = SYNC_MODE_COUNT, .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_FLOAT,  .label = "Vis #1 Frequency (Hz)",
+          .value = &g_ch[CH_VIS1].freqHz, .min = 0.20f, .max = 5.00f, .format = "%.2f Hz", .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_INT,    .label = "Vis #1 Color R",
           .value = &g_ch[CH_VIS1].colorR, .min = 0.0f, .max = 255.0f, .format = "%d", .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_INT,    .label = "Vis #1 Color G",
@@ -4810,15 +5954,19 @@ static void register_options(void) {
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_INT,    .label = "Vis #1 Color B",
           .value = &g_ch[CH_VIS1].colorB, .min = 0.0f, .max = 255.0f, .format = "%d", .onChange = on_opt_changed },
 
-        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_HEADER, .label = "[ 5 ] Visible #2 (Secondary V-Lite)" },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_HEADER, .label = "[ 5 ] Visible / Flank #2 Settings" },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #2 3D Module Shell",
           .value = &g_ch[CH_VIS2].shellModel, .choices = k_shellNames, .choiceCount = SHELL_COUNT, .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #2 Visibility Condition",
+          .value = &g_ch[CH_VIS2].condMode, .choices = k_condNames, .choiceCount = COND_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #2 Shape",
           .value = &g_ch[CH_VIS2].shape, .choices = k_shapeNames, .choiceCount = SHAPE_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #2 Pattern",
           .value = &g_ch[CH_VIS2].pattern, .choices = k_patternNames, .choiceCount = PATTERN_COUNT, .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_CHOICE, .label = "Vis #2 Unit Sync",
           .value = &g_ch[CH_VIS2].syncMode, .choices = k_syncModeNames, .choiceCount = SYNC_MODE_COUNT, .onChange = on_opt_changed },
+        { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_FLOAT,  .label = "Vis #2 Frequency (Hz)",
+          .value = &g_ch[CH_VIS2].freqHz, .min = 0.20f, .max = 5.00f, .format = "%.2f Hz", .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_INT,    .label = "Vis #2 Color R",
           .value = &g_ch[CH_VIS2].colorR, .min = 0.0f, .max = 255.0f, .format = "%d", .onChange = on_opt_changed },
         { .structSize = sizeof(DK2ML_Option), .type = DK2ML_OPTION_INT,    .label = "Vis #2 Color G",
@@ -4921,6 +6069,7 @@ static bool resolve_symbols(void) {
     g_offRoDataNumBones  = g_api->GetFieldOffset("sRenderObjectData", "numBones");
     g_offRoTmplFileName  = g_api->GetFieldOffset("sRenderObject_Template", "fileName");
     g_offRoTmplAttach    = g_api->GetFieldOffset("sRenderObject_Template", "attachSlot");
+    g_offRoTmplDiffuseTex= g_api->GetFieldOffset("sRenderObject_Template", "diffuseTex");
     g_offGeomKhmHash     = g_api->GetFieldOffset("sRenderGeometry", "khmModelHash");
 
     g_offModelFileName   = g_api->GetFieldOffset("KHM::sModelDefinition", "szFileName");
