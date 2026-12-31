@@ -573,6 +573,8 @@ typedef struct KhmCacheEntry {
     int      autoVisCount;    /* 1 or 2 automatically determined from .khm rear flanks */
     bool     flankObsR;       /* -Y flank occupied by side rail accessory */
     bool     flankObsL;       /* +Y flank occupied by side rail accessory */
+    bool     isSkinnedBodySpace; /* true for body-rigged skinned helmets (e.g. Russian SSO) transformed to Bip001 Head space */
+    float    meshCenterY;     /* Y-axis center offset (0.0 for normal helmets, e.g. -5.0 for TF Toro modular helmets) */
     float    crownMaxX;       /* peak +X of mesh */
     float    shellScore;      /* higher = primary helmet shell candidate */
 } KhmCacheEntry;
@@ -745,9 +747,13 @@ static int32_t  g_offMeshVolume      = -1;
 static int32_t  g_offAnimSkel        = -1;
 static int32_t  g_offSkelNumNodes    = -1;
 static int32_t  g_offSkelNodes       = -1;
+static int32_t  g_offSkelAttachments = -1;
 static uint32_t g_szSkelNode         = 0;
 static int32_t  g_offSkelNodeMatG    = -1;
 static int32_t  g_offSkelNodeName    = -1;
+static int32_t  g_offSkelNodeParentId= -1;
+static int32_t  g_offListSkelData    = 8;
+static int32_t  g_offListSkelCount   = 16;
 
 /* Offsets: CollisionWorld::sRaycastParams / sRaycastResult */
 static uint32_t g_szRayParams        = 0;
@@ -2020,14 +2026,28 @@ static void reset_all_defaults(void) {
 
 static bool name_is_explicit_accessory(const char* baseName) {
     static const char* const k_acc[] = {
-        "strap", "chinstrap", "nvg", "goggle", "glass", "lens", "eyepro", "sunglass",
-        "gasmask", "mask", "balaclava", "beard", "hair", "gaiter", "headset", "comtac",
-        "peltor", "earpro", "earpiece", "mic", "patch", "visor", "shroud", "mount",
-        "g24", "l4g24", "bcgs", "watch", "scarf", "blindfold", "skullcrusher",
-        "_acc", "pouches", "tabs"
+        "strap", "chinstrap", "barboquejo", "nvg", "goggle", "glass", "lens", "lense",
+        "eyepro", "sunglass", "gasmask", "mask", "balaclava", "beard", "hair", "gaiter",
+        "headset", "comtac", "peltor", "earpro", "earpiece", "mic", "patch", "visor",
+        "shroud", "mount", "g24", "l4g24", "bcgs", "watch", "scarf", "blindfold",
+        "skullcrusher", "_acc", "pouches", "tabs"
     };
     for (size_t i = 0; i < sizeof(k_acc) / sizeof(k_acc[0]); ++i) {
         if (str_contains_ci(baseName, k_acc[i])) return true;
+    }
+    return false;
+}
+
+/* Accessories that can NEVER be a ballistic helmet shell even when prefixed with "helmet_"
+ * (e.g. TF Toro helmet_headset_comtac2_esp.khm, helmet_goggle_up_felin_esp.khm, helmet_barboquejo_esp.khm). */
+static bool name_is_unambiguous_accessory(const char* baseName) {
+    static const char* const k_uacc[] = {
+        "headset", "comtac", "peltor", "earpro", "earpiece", "goggle", "lens", "lense",
+        "barboquejo", "chinstrap", "strap", "rail", "shroud", "camera", "mpls",
+        "flag", "patch", "hinges", "glass"
+    };
+    for (size_t i = 0; i < sizeof(k_uacc) / sizeof(k_uacc[0]); ++i) {
+        if (str_contains_ci(baseName, k_uacc[i])) return true;
     }
     return false;
 }
@@ -2040,12 +2060,12 @@ static bool name_is_cover_overlay(const char* baseName) {
 
 static bool name_is_composite_excluded(const char* baseName) {
     static const char* const k_ex[] = {
-        "strap", "chinstrap", "nvg", "g24", "l4g24", "glow", "goggle", "glass",
-        "lens", "eyepro", "sunglass", "gasmask", "mask", "balaclava", "beard",
-        "hair", "gaiter", "face", "headset", "comtac", "peltor", "earpro",
-        "earpiece", "mic", "visor", "shroud", "bcgs", "watch", "scarf",
-        "blindfold", "skullcrusher", "beanie", "cap", "hat", "boonie",
-        "beret", "bandana", "turban", "hijab", "hood", "shemagh", "santa"
+        "strap", "chinstrap", "barboquejo", "nvg", "g24", "l4g24", "glow", "goggle",
+        "glass", "lens", "lense", "eyepro", "sunglass", "gasmask", "mask", "balaclava",
+        "beard", "hair", "gaiter", "face", "headset", "comtac", "peltor", "earpro",
+        "earpiece", "mic", "visor", "shroud", "bcgs", "watch", "scarf", "blindfold",
+        "skullcrusher", "beanie", "cap", "hat", "boonie", "beret", "chapiri",
+        "bandana", "turban", "hijab", "hood", "shemagh", "santa"
     };
     for (size_t i = 0; i < sizeof(k_ex) / sizeof(k_ex[0]); ++i) {
         if (str_contains_ci(baseName, k_ex[i])) return true;
@@ -2055,7 +2075,7 @@ static bool name_is_composite_excluded(const char* baseName) {
 
 static bool name_is_soft_headgear(const char* baseName) {
     static const char* const k_soft[] = {
-        "cap", "hat", "boonie", "beanie", "beret", "bandana", "turban",
+        "cap", "hat", "boonie", "beanie", "beret", "chapiri", "bandana", "turban",
         "hijab", "hood", "shemagh", "santa"
     };
     for (size_t i = 0; i < sizeof(k_soft) / sizeof(k_soft[0]); ++i) {
@@ -2315,11 +2335,15 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
         return false;
     }
 
-    /* 1. Robust dome center & radius from primary helmet shell (immune to crown strobes, rails & earpro) */
+    /* 1. Robust dome center & radius from primary helmet shell (immune to crown strobes, rails & earpro).
+     * Support off-origin Y-shifted modular helmets (e.g. Task Force Toro Y=-5.0m meshes paired with Y=+5.0m helpers). */
+    float rawMidY = 0.5f * (base->bmin.y + base->bmax.y);
+    float cy      = (fabsf(rawMidY) > 0.05f) ? rawMidY : 0.0f;
+
     float latCrownX = -1e9f;
     for (int32_t vi = 0; vi < base->numVerts; ++vi) {
         Vec3 v = base->verts[vi];
-        float ay = fabsf(v.y);
+        float ay = fabsf(v.y - cy);
         if (ay >= 0.032f && ay <= 0.068f && v.z >= -0.048f && v.z <= 0.048f) {
             if (v.x > latCrownX) latCrownX = v.x;
         }
@@ -2331,12 +2355,12 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
     for (int32_t vi = 0; vi < base->numVerts; ++vi) {
         Vec3 v = base->verts[vi];
         if (v.x >= estTop - 0.052f && v.x <= estTop - 0.018f) {
-            if (fabsf(v.y) <= 0.035f) {
+            if (fabsf(v.y - cy) <= 0.035f) {
                 if (v.z < zF && v.z > -0.15f) zF = v.z;
                 if (v.z > zB && v.z <  0.15f) zB = v.z;
             }
             if (fabsf(v.z) <= 0.045f) {
-                float ay = fabsf(v.y);
+                float ay = fabsf(v.y - cy);
                 if (ay > yM && ay < 0.135f) yM = ay;
             }
         }
@@ -2344,7 +2368,7 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
     float cz         = (zF < zB) ? (0.5f * (zF + zB)) : 0.0f;
     float rFromChord = (yM > 0.060f) ? ((yM * yM + 0.035f * 0.035f) / (2.0f * 0.035f)) : 0.115f;
     float rEst       = clampf(rFromChord, 0.100f, 0.135f);
-    Vec3  C          = { estTop - rEst, 0.0f, cz };
+    Vec3  C          = { estTop - rEst, cy, cz };
 
     Vec3 probeDirs[8] = {
         vec3_norm((Vec3){ 0.86f, -0.38f, -0.34f }),
@@ -2430,7 +2454,7 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
         Vec3 ctrDir = (wSum > 1e-5f) ? vec3_norm(sumD) : (Vec3){ 0.945f, 0.0f, 0.327f };
         Vec3 hpB; float htB = 0.0f;
         if (khm_raycast_outer_multi(meshes, meshCount, C, ctrDir, 0.05f, domeR * 1.58f, &hpB, NULL, &htB)) {
-            hpB.y      = 0.0f;
+            hpB.y      = cy;
             *outIrPos  = vec3_add(hpB, vec3_scale(ctrDir, 0.0025f));
             *outIrNorm = ctrDir;
             *outIrTang = vec3_norm((Vec3){ -ctrDir.z, 0.0f, ctrDir.x });
@@ -2447,7 +2471,7 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
         bool okF = khm_raycast_outer_multi(meshes, meshCount, C, dFront,    0.05f, domeR * 1.45f, &hpF, NULL, &htF);
         bool okB = khm_raycast_outer_multi(meshes, meshCount, C, dBack,     0.05f, domeR * 1.45f, &hpB, NULL, &htB);
         if (ok0) {
-            hp0.y        = 0.0f;
+            hp0.y        = cy;
             Vec3 tang    = vec3_norm((Vec3){ -irBaseDir.z, 0.0f, irBaseDir.x });
             Vec3 smoothN = irBaseDir;
             if (okF && okB) {
@@ -2521,7 +2545,7 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
             refNorm = cR->norm;
             refTang = cR->tang;
         } else {
-            refPos  = (Vec3){ cL->pos.x,  -cL->pos.y,  cL->pos.z  };
+            refPos  = (Vec3){ cL->pos.x,  2.0f * cy - cL->pos.y,  cL->pos.z  };
             refNorm = (Vec3){ cL->norm.x, -cL->norm.y, cL->norm.z };
             refTang = (Vec3){ cL->tang.x, -cL->tang.y, cL->tang.z };
         }
@@ -2530,13 +2554,13 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
         float maxBuried = 0.0f;
         for (int side = 0; side < 2; ++side) {
             float ys = (side == 0) ? 1.0f : -1.0f;
-            Vec3 pS = { refPos.x,  refPos.y  * ys, refPos.z  };
+            Vec3 pS = { refPos.x,  (side == 0) ? refPos.y : (2.0f * cy - refPos.y), refPos.z  };
             Vec3 nS = { refNorm.x, refNorm.y * ys, refNorm.z };
             Vec3 tS = { refTang.x, refTang.y * ys, refTang.z };
             for (int k = 0; k < 5; ++k) {
                 float u  = uOffV[k] * scV;
-                float cy = vlite_curve_y(uOffV[k]) * scV;
-                Vec3 vlPt = vec3_add(pS, vec3_add(vec3_scale(tS, u), vec3_scale(nS, cy)));
+                float cv = vlite_curve_y(uOffV[k]) * scV;
+                Vec3 vlPt = vec3_add(pS, vec3_add(vec3_scale(tS, u), vec3_scale(nS, cv)));
                 Vec3 dv   = vec3_sub(vlPt, C);
                 float rVl = vec3_len(dv);
                 Vec3 hPt; float th = 0.0f;
@@ -2557,7 +2581,7 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
         chosen[0].score = cR->score;
 
         chosen[1].valid = true;
-        chosen[1].pos   = (Vec3){ refPos.x,  -refPos.y,  refPos.z  };
+        chosen[1].pos   = (Vec3){ refPos.x,  2.0f * cy - refPos.y,  refPos.z  };
         chosen[1].norm  = (Vec3){ refNorm.x, -refNorm.y, refNorm.z };
         chosen[1].tang  = (Vec3){ refTang.x, -refTang.y, refTang.z };
         chosen[1].score = cL->score;
@@ -2575,12 +2599,12 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
         }
         if (chosen[0].valid && !chosen[1].valid) {
             chosen[1]       = chosen[0];
-            chosen[1].pos.y = -chosen[0].pos.y;
+            chosen[1].pos.y = 2.0f * cy - chosen[0].pos.y;
             chosen[1].norm.y= -chosen[0].norm.y;
             chosen[1].tang.y= -chosen[0].tang.y;
         } else if (chosen[1].valid && !chosen[0].valid) {
             chosen[0]       = chosen[1];
-            chosen[0].pos.y = -chosen[1].pos.y;
+            chosen[0].pos.y = 2.0f * cy - chosen[1].pos.y;
             chosen[0].norm.y= -chosen[1].norm.y;
             chosen[0].tang.y= -chosen[1].tang.y;
         }
@@ -2604,7 +2628,7 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
         Vec3 hpR; float htR = 0.0f;
         *outAutoVisCount = 1;
         if (khm_raycast_outer_multi(meshes, meshCount, C, dRear, 0.05f, domeR * 1.48f, &hpR, NULL, &htR)) {
-            hpR.y         = 0.0f;
+            hpR.y         = cy;
             outVisPos[0]  = vec3_sub(hpR, vec3_scale(dRear, 0.0005f));
             outVisTang[0] = (Vec3){ 0.0f, 1.0f, 0.0f };
             outVisNorm[0] = dRear;
@@ -2614,8 +2638,24 @@ static bool solve_helmet_surface_multi(const KhmMeshView* meshes, int meshCount,
     return solvedIr || chosen[0].valid || chosen[1].valid;
 }
 
-static bool extract_khm_mesh_view(const char* fileName, uint32_t khmModelHash, KhmMeshView* outView) {
+/* Exact inverse of DK2's standard Bip001 Head bind-pose matGlobal
+ * (verified identical across vanilla enemy_1.khm and custom rigs like Russian SSO No body.khm):
+ * maps body-space skinned helmet vertices (Y-up, +Z forward, head at Y~1.68..1.95m)
+ * directly into Bip001 Head local space (+X up, +Y side, -Z forward). */
+static Vec3 body_bind_to_head_local(Vec3 v) {
+    float dy = v.y - 1.67772f;
+    float dz = v.z + 0.02237f;
+    Vec3 out;
+    out.x =  0.99571f * dy + 0.09252f * dz;
+    out.y =  v.x;
+    out.z =  0.09252f * dy - 0.99571f * dz;
+    return out;
+}
+
+static bool extract_khm_mesh_view(const char* fileName, uint32_t khmModelHash,
+                                  bool transformBodyToHead, KhmMeshView* outView, Vec3** outOwnedVerts) {
     memset(outView, 0, sizeof(*outView));
+    if (outOwnedVerts) *outOwnedVerts = NULL;
     if (!g_fnGetModel || !fileName || !fileName[0] || khmModelHash == 0u || g_offModelMesh < 0) return false;
     DK2_HashedString hs;
     hs.m_pString = fileName;
@@ -2634,9 +2674,20 @@ static bool extract_khm_mesh_view(const char* fileName, uint32_t khmModelHash, K
         return false;
     }
 
-    Vec3 bmin = verts[0], bmax = verts[0];
+    const Vec3* useVerts = verts;
+    if (transformBodyToHead) {
+        Vec3* tmp = (Vec3*)malloc((size_t)numVerts * sizeof(Vec3));
+        if (!tmp) return false;
+        for (int32_t vi = 0; vi < numVerts; ++vi) {
+            tmp[vi] = body_bind_to_head_local(verts[vi]);
+        }
+        useVerts = tmp;
+        if (outOwnedVerts) *outOwnedVerts = tmp;
+    }
+
+    Vec3 bmin = useVerts[0], bmax = useVerts[0];
     for (int32_t vi = 1; vi < numVerts; ++vi) {
-        Vec3 v = verts[vi];
+        Vec3 v = useVerts[vi];
         if (v.x < bmin.x) bmin.x = v.x;
         if (v.y < bmin.y) bmin.y = v.y;
         if (v.z < bmin.z) bmin.z = v.z;
@@ -2644,7 +2695,7 @@ static bool extract_khm_mesh_view(const char* fileName, uint32_t khmModelHash, K
         if (v.y > bmax.y) bmax.y = v.y;
         if (v.z > bmax.z) bmax.z = v.z;
     }
-    outView->verts      = verts;
+    outView->verts      = useVerts;
     outView->numVerts   = numVerts;
     outView->indices    = indices;
     outView->numIndices = numIndices;
@@ -2654,7 +2705,7 @@ static bool extract_khm_mesh_view(const char* fileName, uint32_t khmModelHash, K
 }
 
 /* Probe one rear-lateral helmet flank (fallback when triangle indices are unavailable) */
-static bool probe_vlite_flank(const Vec3* verts, int32_t numVerts, float peakX, float sign,
+static bool probe_vlite_flank(const Vec3* verts, int32_t numVerts, float peakX, float cy, float sign,
                               Vec3* outAnchor, Vec3* outTangent, Vec3* outNormal, bool* outObstructed) {
     float xLo = peakX - 0.072f;
     if (xLo < 0.170f) xLo = 0.170f;
@@ -2666,7 +2717,7 @@ static bool probe_vlite_flank(const Vec3* verts, int32_t numVerts, float peakX, 
     for (int32_t vi = 0; vi < numVerts; ++vi) {
         Vec3 v = verts[vi];
         if (v.x >= (xLo - 0.020f) && v.x <= xHi && v.z >= 0.010f && v.z <= 0.115f) {
-            float sy = v.y * sign;
+            float sy = (v.y - cy) * sign;
             if (sy > 0.110f) {
                 ++protrudeCnt;
                 if (sy > maxSideY) maxSideY = sy;
@@ -2689,9 +2740,9 @@ static bool probe_vlite_flank(const Vec3* verts, int32_t numVerts, float peakX, 
         candCnt = 0;
         for (int32_t vi = 0; vi < numVerts; ++vi) {
             Vec3 v = verts[vi];
-            float sy = v.y * sign;
+            float sy = (v.y - cy) * sign;
             if (v.x >= xLo && v.x <= xHi && v.z >= zMin && v.z <= zMax && sy >= yMin && sy <= yMax) {
-                float d = v.x * ux + v.y * uy + v.z * uz;
+                float d = v.x * ux + (v.y - cy) * uy + v.z * uz;
                 if (d > bestDot) bestDot = d;
                 ++candCnt;
             }
@@ -2709,9 +2760,9 @@ static bool probe_vlite_flank(const Vec3* verts, int32_t numVerts, float peakX, 
     int surfCnt = 0;
     for (int32_t vi = 0; vi < numVerts; ++vi) {
         Vec3 v = verts[vi];
-        float vy = v.y * sign;
+        float vy = (v.y - cy) * sign;
         if (v.x >= xLo && v.x <= xHi && v.z >= zMin && v.z <= zMax && vy >= yMin && vy <= yMax) {
-            float d = v.x * ux + v.y * uy + v.z * uz;
+            float d = v.x * ux + (v.y - cy) * uy + v.z * uz;
             if (d >= bestDot - 0.007f) {
                 sx += (double)v.x;
                 sy += (double)v.y;
@@ -2738,7 +2789,7 @@ static bool probe_vlite_flank(const Vec3* verts, int32_t numVerts, float peakX, 
     return true;
 }
 
-static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmModelHash) {
+static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmModelHash, bool isSkinnedCandidate) {
     if (!fileName || !fileName[0]) return NULL;
     uint32_t fnHash = fnv1a_32_ci(fileName);
 
@@ -2770,16 +2821,17 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
     e->visNormalLocal[1]= vec3_norm((Vec3){ 0.34f,  0.69f, 0.64f });
 
     bool explicitAcc = name_is_explicit_accessory(e->baseName);
+    bool unambigAcc  = name_is_unambiguous_accessory(e->baseName);
     bool softGear    = name_is_soft_headgear(e->baseName);
     bool hintsHelm   = name_hints_helmet(e->fileName);
     bool compExcl    = name_is_composite_excluded(e->baseName);
 
-    if (explicitAcc && !hintsHelm && !e->isCoverLayer) {
+    if ((unambigAcc || (explicitAcc && !hintsHelm)) && !e->isCoverLayer) {
         e->kind               = KHM_ACCESSORY;
-        e->includeInComposite = !compExcl;
+        e->includeInComposite = !compExcl && !isSkinnedCandidate;
         return e;
     }
-    if (softGear && !hintsHelm) {
+    if (softGear) {
         e->kind               = KHM_SOFT_HEADGEAR;
         e->includeInComposite = false;
         return e;
@@ -2796,7 +2848,7 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
     }
 
     if (!modelDef || g_offModelMesh < 0) {
-        if (hintsHelm && !explicitAcc) {
+        if (!isSkinnedCandidate && hintsHelm && !explicitAcc) {
             e->kind         = KHM_HELMET_SHELL;
             e->crownMaxX    = 0.250f;
             e->shellScore   = 10.0f;
@@ -2806,7 +2858,8 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
     }
 
     /* 1. Check named helpers for an explicit strobe/IR helper node */
-    if (g_offModelNumHelpers >= 0 && g_offModelHelpers >= 0 && g_szObjBase > 0 &&
+    if (!isSkinnedCandidate &&
+        g_offModelNumHelpers >= 0 && g_offModelHelpers >= 0 && g_szObjBase > 0 &&
         g_offObjBaseName >= 0 && g_offObjBaseMatG >= 0) {
         int32_t numHelpers = *(const int32_t*)(modelDef + g_offModelNumHelpers);
         const uint8_t* helpers = *(const uint8_t* const*)(modelDef + g_offModelHelpers);
@@ -2833,9 +2886,50 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
     if (!mesh) return e;
 
     int32_t numVerts  = (g_offMeshNumVerts >= 0) ? *(const int32_t*)(mesh + g_offMeshNumVerts) : 0;
-    const Vec3* verts = (g_offMeshVerts >= 0) ? *(const Vec3* const*)(mesh + g_offMeshVerts) : NULL;
+    const Vec3* rawVerts = (g_offMeshVerts >= 0) ? *(const Vec3* const*)(mesh + g_offMeshVerts) : NULL;
     Vec3 bmin = (g_offMeshMin >= 0) ? *(const Vec3*)(mesh + g_offMeshMin) : (Vec3){0, 0, 0};
     Vec3 bmax = (g_offMeshMax >= 0) ? *(const Vec3*)(mesh + g_offMeshMax) : (Vec3){0, 0, 0};
+
+    const Vec3* verts = rawVerts;
+    Vec3* ownedHeadVerts = NULL;
+
+    if (isSkinnedCandidate) {
+        /* Fast O(1) body-space head-zone filter: reject full bodies, vests, belts, pants, boots, gloves */
+        if (rawVerts && numVerts > 0 && numVerts < 200000 &&
+            bmin.y == 0.0f && bmax.y == 0.0f) {
+            bmin = rawVerts[0];
+            bmax = rawVerts[0];
+            for (int32_t vi = 1; vi < numVerts; ++vi) {
+                Vec3 v = rawVerts[vi];
+                if (v.x < bmin.x) bmin.x = v.x;
+                if (v.y < bmin.y) bmin.y = v.y;
+                if (v.z < bmin.z) bmin.z = v.z;
+                if (v.x > bmax.x) bmax.x = v.x;
+                if (v.y > bmax.y) bmax.y = v.y;
+                if (v.z > bmax.z) bmax.z = v.z;
+            }
+        }
+        bool inBodyHeadZone =
+            (bmin.y >= 1.50f && bmax.y >= 1.78f && bmax.y <= 2.25f) &&
+            ((bmax.x - bmin.x) <= 0.45f) &&
+            ((bmax.z - bmin.z) <= 0.45f);
+        if (!inBodyHeadZone || !rawVerts || numVerts <= 0 || numVerts >= 200000) {
+            e->kind               = KHM_ACCESSORY;
+            e->includeInComposite = false;
+            return e;
+        }
+        ownedHeadVerts = (Vec3*)malloc((size_t)numVerts * sizeof(Vec3));
+        if (!ownedHeadVerts) {
+            e->kind               = KHM_ACCESSORY;
+            e->includeInComposite = false;
+            return e;
+        }
+        for (int32_t vi = 0; vi < numVerts; ++vi) {
+            ownedHeadVerts[vi] = body_bind_to_head_local(rawVerts[vi]);
+        }
+        verts = ownedHeadVerts;
+        e->isSkinnedBodySpace = true;
+    }
 
     if (verts && numVerts > 0 && numVerts < 200000) {
         bmin = verts[0];
@@ -2854,6 +2948,8 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
     float widthY  = bmax.y - bmin.y;
     float depthZ  = bmax.z - bmin.z;
     float heightX = bmax.x - bmin.x;
+    float rawMidY = 0.5f * (bmin.y + bmax.y);
+    e->meshCenterY = (fabsf(rawMidY) > 0.05f) ? rawMidY : 0.0f;
 
     bool geomLooksLikeHelmet =
         (bmax.x >= 0.195f && bmax.x <= 0.42f) &&
@@ -2863,9 +2959,11 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
         (bmax.z >= 0.055f);
 
     if (!geomLooksLikeHelmet) {
-        /* Detect standalone head-attached strobe meshes by name (manta_strobe, usf_helmet_strobe, mt_gwot_strobe)
+        /* Detect standalone head-attached strobe meshes by name (manta_strobe, usf_helmet_strobe, mt_gwot_strobe, IR.khm)
          * OR by pure 3D crown geometry (catches unnamed BV addon meshes like bonebreaker_acc, vanderbilt_acc2) */
-        bool isNamedStrobe = helper_name_is_strobe(e->baseName) || str_contains_ci(e->baseName, "manta");
+        bool isNamedStrobe = helper_name_is_strobe(e->baseName) ||
+                             str_contains_ci(e->baseName, "manta") ||
+                             _stricmp(e->baseName, "ir.khm") == 0;
         bool isNonStrobeGear = str_contains_ci(e->baseName, "nvg") || str_contains_ci(e->baseName, "g24") ||
                                str_contains_ci(e->baseName, "shroud") || str_contains_ci(e->baseName, "visor") ||
                                str_contains_ci(e->baseName, "glass") || str_contains_ci(e->baseName, "goggle");
@@ -2874,7 +2972,7 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
         bool geomLooksLikeCrownStrobe =
             !isNonStrobeGear &&
             (bmax.x >= 0.235f && bmax.x <= 0.360f) &&
-            (fabsf(midY) <= 0.036f) &&
+            (fabsf(midY - e->meshCenterY) <= 0.036f) &&
             (midZ >= -0.025f && midZ <= 0.140f) &&
             (widthY >= 0.020f && widthY <= 0.095f) &&
             (depthZ >= 0.028f && depthZ <= 0.135f) &&
@@ -2890,14 +2988,16 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
             e->irAnchorLocal      = (Vec3){ bmax.x + 0.002f, midY, midZ };
             e->irNormalLocal      = vec3_norm((Vec3){ 0.94f, 0.0f, 0.34f });
             e->irTangentLocal     = vec3_norm((Vec3){ -0.34f, 0.0f, 0.94f });
+            free(ownedHeadVerts);
             return e;
         }
         e->kind               = softGear ? KHM_SOFT_HEADGEAR : KHM_ACCESSORY;
         e->includeInComposite = (!softGear && !compExcl);
+        free(ownedHeadVerts);
         return e;
     }
 
-    if (explicitAcc && !hintsHelm && !e->isCoverLayer) {
+    if ((explicitAcc || isSkinnedCandidate) && !hintsHelm && !e->isCoverLayer) {
         if (str_contains_ci(e->baseName, "hair") ||
             str_contains_ci(e->baseName, "head") ||
             str_contains_ci(e->baseName, "face") ||
@@ -2906,6 +3006,7 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
             str_contains_ci(e->baseName, "strap")) {
             e->kind               = KHM_ACCESSORY;
             e->includeInComposite = false;
+            free(ownedHeadVerts);
             return e;
         }
     }
@@ -2916,6 +3017,7 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
         e->kind               = KHM_ACCESSORY;
         e->includeInComposite = !compExcl;
         e->crownMaxX          = bmax.x;
+        free(ownedHeadVerts);
         return e;
     }
 
@@ -2950,11 +3052,12 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
 
     /* Fallback vertex-only heuristic if mesh had no triangle indices */
     float peakX = bmax.x;
+    float cy = e->meshCenterY;
     if (!solvedByTriangles && verts && numVerts > 0 && numVerts < 200000) {
         float pMax = -1e9f;
         for (int32_t vi = 0; vi < numVerts; ++vi) {
             Vec3 v = verts[vi];
-            if (fabsf(v.y) <= 0.042f && v.z >= -0.020f && v.z <= 0.115f && v.x >= 0.18f) {
+            if (fabsf(v.y - cy) <= 0.042f && v.z >= -0.020f && v.z <= 0.115f && v.x >= 0.18f) {
                 if (v.x > pMax) pMax = v.x;
             }
         }
@@ -2965,7 +3068,7 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
                 int cnt = 0;
                 for (int32_t vi = 0; vi < numVerts; ++vi) {
                     Vec3 v = verts[vi];
-                    if (fabsf(v.y) <= 0.042f && v.z >= -0.020f && v.z <= 0.115f && v.x >= pMax - 0.007f) {
+                    if (fabsf(v.y - cy) <= 0.042f && v.z >= -0.020f && v.z <= 0.115f && v.x >= pMax - 0.007f) {
                         sy += (double)v.y;
                         sz += (double)v.z;
                         ++cnt;
@@ -2986,13 +3089,13 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
         /* 4. Auto-detect Visible V-Lite rear-side flank anchors & per-helmet 1-vs-2 count */
         Vec3 vR = {0}, tR = {0}, nR = {0}, vL = {0}, tL = {0}, nL = {0};
         bool obsR = false, obsL = false;
-        bool hasR = probe_vlite_flank(verts, numVerts, peakX, -1.0f, &vR, &tR, &nR, &obsR);
-        bool hasL = probe_vlite_flank(verts, numVerts, peakX, +1.0f, &vL, &tL, &nL, &obsL);
+        bool hasR = probe_vlite_flank(verts, numVerts, peakX, cy, -1.0f, &vR, &tR, &nR, &obsR);
+        bool hasL = probe_vlite_flank(verts, numVerts, peakX, cy, +1.0f, &vL, &tL, &nL, &obsL);
         e->flankObsR = obsR;
         e->flankObsL = obsL;
 
         /* Rear-center upper shell fallback (clamped to Z <= 0.145m to ignore rear cables/antennas) */
-        Vec3 vRear = { peakX - 0.040f, 0.0f, clampf(bmax.z + 0.005f, 0.085f, 0.145f) };
+        Vec3 vRear = { peakX - 0.040f, cy, clampf(bmax.z + 0.005f, 0.085f, 0.145f) };
         Vec3 tRear = { 0.0f, 1.0f, 0.0f };
         Vec3 nRear = vec3_norm((Vec3){ 0.35f, 0.0f, 0.93f });
         {
@@ -3000,7 +3103,7 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
             float maxZ = -1e9f;
             for (int32_t vi = 0; vi < numVerts; ++vi) {
                 Vec3 v = verts[vi];
-                if (v.x >= xLo && v.x <= (peakX - 0.015f) && fabsf(v.y) <= 0.035f &&
+                if (v.x >= xLo && v.x <= (peakX - 0.015f) && fabsf(v.y - cy) <= 0.035f &&
                     v.z >= 0.045f && v.z <= 0.142f) {
                     if (v.z > maxZ) maxZ = v.z;
                 }
@@ -3010,7 +3113,7 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
                 int rcnt = 0;
                 for (int32_t vi = 0; vi < numVerts; ++vi) {
                     Vec3 v = verts[vi];
-                    if (v.x >= xLo && v.x <= (peakX - 0.015f) && fabsf(v.y) <= 0.035f &&
+                    if (v.x >= xLo && v.x <= (peakX - 0.015f) && fabsf(v.y - cy) <= 0.035f &&
                         v.z >= maxZ - 0.007f && v.z <= 0.142f) {
                         rx += (double)v.x;
                         ry += (double)v.y;
@@ -3064,6 +3167,7 @@ static const KhmCacheEntry* scan_or_get_khm(const char* fileName, uint32_t khmMo
         }
     }
 
+    free(ownedHeadVerts);
     return e;
 }
 
@@ -3637,6 +3741,33 @@ static int find_head_node_index(const uint8_t* animMgr) {
     return -1;
 }
 
+static bool node_is_descendant_of_head(const uint8_t* animMgr, int headNodeIdx, int32_t nodeId) {
+    if (headNodeIdx < 0 || nodeId < 0) return false;
+    if (nodeId == headNodeIdx) return true;
+    if (!animMgr || g_offAnimSkel < 0 || g_offSkelNumNodes < 0 ||
+        g_offSkelAttachments < 0 || g_szSkelNode == 0 || g_offSkelNodeParentId < 0) {
+        return false;
+    }
+    const uint8_t* skel = animMgr + g_offAnimSkel;
+    int32_t numNodes = *(const int32_t*)(skel + g_offSkelNumNodes);
+    if (numNodes <= 0 || numNodes > 128 || nodeId < numNodes) return false;
+
+    const uint8_t* attList  = skel + g_offSkelAttachments;
+    const uint8_t* attData  = *(const uint8_t* const*)(attList + g_offListSkelData);
+    int32_t        attCount = *(const int32_t*)(attList + g_offListSkelCount);
+    if (!attData || attCount <= 0 || attCount > 512) return false;
+
+    int32_t cur = nodeId;
+    for (int step = 0; step < 32 && cur >= numNodes; ++step) {
+        int32_t attIdx = cur - numNodes;
+        if (attIdx < 0 || attIdx >= attCount) return false;
+        const uint8_t* node = attData + (size_t)attIdx * g_szSkelNode;
+        cur = *(const int32_t*)(node + g_offSkelNodeParentId);
+        if (cur == headNodeIdx) return true;
+    }
+    return false;
+}
+
 static bool resolve_human_helmet_mounts(
     const uint8_t* renderer,
     const uint8_t* human,
@@ -3683,12 +3814,22 @@ static bool resolve_human_helmet_mounts(
         const uint8_t* tmpl = (g_offRoTemplate >= 0) ? *(const uint8_t* const*)(ro + g_offRoTemplate) : NULL;
         int32_t attachNode  = (g_offRoAttachNode >= 0) ? *(const int32_t*)(ro + g_offRoAttachNode) : -1;
 
-        bool isHeadAttached = (headNodeIdx >= 0 && attachNode == headNodeIdx);
+        bool isHeadAttached = node_is_descendant_of_head(animMgr, headNodeIdx, attachNode);
         if (!isHeadAttached && tmpl && g_offRoTmplAttach >= 0) {
             const char* slot = (const char*)(tmpl + g_offRoTmplAttach);
             if (slot[0] && str_contains_ci(slot, "head")) isHeadAttached = true;
         }
-        if (!isHeadAttached) continue;
+        bool isSkinnedCandidate = false;
+        if (!isHeadAttached) {
+            int32_t roNumBones = (g_offRoData >= 0 && g_offRoDataNumBones >= 0)
+                                     ? *(const int32_t*)(ro + g_offRoData + g_offRoDataNumBones)
+                                     : 0;
+            if (attachNode < 0 && roNumBones > 0) {
+                isSkinnedCandidate = true;
+            } else {
+                continue;
+            }
+        }
 
         const char* fileName = (tmpl && g_offRoTmplFileName >= 0) ? (const char*)(tmpl + g_offRoTmplFileName) : NULL;
         if (!fileName || !fileName[0]) continue;
@@ -3700,7 +3841,7 @@ static bool resolve_human_helmet_mounts(
             if (geom) khmHash = *(const uint32_t*)(geom + g_offGeomKhmHash);
         }
 
-        const KhmCacheEntry* kc = scan_or_get_khm(fileName, khmHash);
+        const KhmCacheEntry* kc = scan_or_get_khm(fileName, khmHash, isSkinnedCandidate);
         if (!kc) continue;
 
         if (kc->includeInComposite && compRawCount < MAX_COMP_MESH_PARTS) {
@@ -3796,6 +3937,8 @@ static bool resolve_human_helmet_mounts(
             int      scnt = 0;
             for (int ci = 0; ci < compRawCount; ++ci) {
                 if (compKcs[ci] == bestHelmet) continue;
+                if (compKcs[ci]->isSkinnedBodySpace != bestHelmet->isSkinnedBodySpace) continue;
+                if (fabsf(compKcs[ci]->meshCenterY - bestHelmet->meshCenterY) > 0.5f) continue;
                 sortedH[scnt++] = compKcs[ci]->hash;
             }
             /* Insertion sort hashes for order-independent composite key */
@@ -3821,12 +3964,18 @@ static bool resolve_human_helmet_mounts(
             }
             if (!ce && scnt > 0) {
                 KhmMeshView views[MAX_COMP_MESH_PARTS];
+                Vec3*       ownedVerts[MAX_COMP_MESH_PARTS];
+                memset(ownedVerts, 0, sizeof(ownedVerts));
                 int vcnt = 0;
-                if (extract_khm_mesh_view(bestHelmet->fileName, bestHelmKhmHash, &views[0])) {
+                if (extract_khm_mesh_view(bestHelmet->fileName, bestHelmKhmHash,
+                                          bestHelmet->isSkinnedBodySpace, &views[0], &ownedVerts[0])) {
                     vcnt = 1;
                     for (int ci = 0; ci < compRawCount && vcnt < MAX_COMP_MESH_PARTS; ++ci) {
                         if (compKcs[ci] == bestHelmet) continue;
-                        if (extract_khm_mesh_view(compKcs[ci]->fileName, compKhmHashes[ci], &views[vcnt])) {
+                        if (compKcs[ci]->isSkinnedBodySpace != bestHelmet->isSkinnedBodySpace) continue;
+                        if (fabsf(compKcs[ci]->meshCenterY - bestHelmet->meshCenterY) > 0.5f) continue;
+                        if (extract_khm_mesh_view(compKcs[ci]->fileName, compKhmHashes[ci],
+                                                  compKcs[ci]->isSkinnedBodySpace, &views[vcnt], &ownedVerts[vcnt])) {
                             ++vcnt;
                         }
                     }
@@ -3860,6 +4009,9 @@ static bool resolve_human_helmet_mounts(
                         ne->visAnchorLocal, ne->visNormalLocal, ne->visTangentLocal,
                         &ne->autoVisCount, NULL, NULL);
                     ce = ne;
+                }
+                for (int vi = 0; vi < vcnt; ++vi) {
+                    free(ownedVerts[vi]);
                 }
             }
             if (ce) {
@@ -3950,7 +4102,8 @@ static bool resolve_human_helmet_mounts(
         const uint8_t* data = chosenRo + g_offRoData;
         int32_t numBones = (g_offRoDataNumBones >= 0) ? *(const int32_t*)(data + g_offRoDataNumBones) : 0;
         const Mat3x4* tr = (const Mat3x4*)(data + g_offRoDataTr);
-        if (numBones == 0 && mat3x4_is_valid(tr)) {
+        bool chosenIsSkinned = (bestHelmet && bestHelmet->isSkinnedBodySpace);
+        if (numBones == 0 && !chosenIsSkinned && mat3x4_is_valid(tr)) {
             Vec3 wp0 = mat3x4_mul_point(tr, localPos[CH_IR]);
             if (vec3_len(vec3_sub(wp0, entOrigin)) < 3.5f) {
                 outMount->valid            = true;
@@ -6542,9 +6695,17 @@ static bool resolve_symbols(void) {
     g_offAnimSkel        = g_api->GetFieldOffset("KHM::CAnimationManager", "m_skeleton");
     g_offSkelNumNodes    = g_api->GetFieldOffset("KHM::sSkeleton", "numNodes");
     g_offSkelNodes       = g_api->GetFieldOffset("KHM::sSkeleton", "nodes");
+    g_offSkelAttachments = g_api->GetFieldOffset("KHM::sSkeleton", "lAttachments");
     g_szSkelNode         = g_api->GetTypeSize("KHM::sSkeletonNode");
     g_offSkelNodeMatG    = g_api->GetFieldOffset("KHM::sSkeletonNode", "matGlobal");
     g_offSkelNodeName    = g_api->GetFieldOffset("KHM::sSkeletonNode", "sNodeName");
+    g_offSkelNodeParentId= g_api->GetFieldOffset("KHM::sSkeletonNode", "iParentBoneId");
+    {
+        int32_t sd = g_api->GetFieldOffset("List<KHM::sSkeletonNode>", "m_list");
+        int32_t sc = g_api->GetFieldOffset("List<KHM::sSkeletonNode>", "m_elements");
+        if (sd >= 0) g_offListSkelData  = sd;
+        if (sc >= 0) g_offListSkelCount = sc;
+    }
 
     g_szRayParams        = g_api->GetTypeSize("CollisionWorld::sRaycastParams");
     g_szRayResult        = g_api->GetTypeSize("CollisionWorld::sRaycastResult");
