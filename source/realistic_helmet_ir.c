@@ -426,6 +426,7 @@ typedef struct ModelOffsetOverride {
     int   shape;         /* SHAPE_* coupled to this 3D module */
     float shapeAspect;   /* 1.0 .. 4.5 */
     float shapeAngleDeg; /* -90 .. +90 */
+    bool  disabled;      /* true = remove BOTH 3D module and light source for this helmet skin */
 } ModelOffsetOverride;
 
 typedef struct ResolvedPhysicalModule {
@@ -444,6 +445,7 @@ typedef struct ResolvedPhysicalModule {
     float sideCm;
     float fwdCm;
     bool  skinHasShell; /* true when bound to a specific helmet skin's 3D module profile */
+    bool  skinDisabled; /* true when this channel's 3D module + light source are removed for this skin */
 } ResolvedPhysicalModule;
 
 typedef struct StrobeLightProfile {
@@ -615,6 +617,7 @@ typedef struct SelectedTelemetry {
     int      autoVisCount;
     bool     hasModelOverride[CH_COUNT];
     bool     hasSkinShellOverride[CH_COUNT];
+    bool     skinDisabled[CH_COUNT];
     char     helmetBaseName[96];
     char     helmetSkinKey[128];
     Vec3     scannedAnchor[CH_COUNT];
@@ -1284,6 +1287,7 @@ static void init_resolved_phys_from_channel(const StrobeChannel* c, ResolvedPhys
     out->sideCm        = c->offsetSideCm;
     out->fwdCm         = c->offsetFwdCm;
     out->skinHasShell  = false;
+    out->skinDisabled  = false;
 }
 
 static void resolve_physical_module(int ch, const char* skinKey, const char* baseKhm,
@@ -1312,11 +1316,13 @@ static void resolve_physical_module(int ch, const char* skinKey, const char* bas
         out->sideCm        = clampf(ov->sideCm, -15.0f, 15.0f);
         out->fwdCm         = clampf(ov->fwdCm,  -15.0f, 15.0f);
         out->skinHasShell  = true;
+        out->skinDisabled  = ov->disabled;
     } else {
         /* Backwards-compatible legacy offset-only entry adds onto global offset */
-        out->upCm   = clampf(out->upCm   + ov->upCm,   -15.0f, 15.0f);
-        out->sideCm = clampf(out->sideCm + ov->sideCm, -15.0f, 15.0f);
-        out->fwdCm  = clampf(out->fwdCm  + ov->fwdCm,  -15.0f, 15.0f);
+        out->upCm          = clampf(out->upCm   + ov->upCm,   -15.0f, 15.0f);
+        out->sideCm        = clampf(out->sideCm + ov->sideCm, -15.0f, 15.0f);
+        out->fwdCm         = clampf(out->fwdCm  + ov->fwdCm,  -15.0f, 15.0f);
+        out->skinDisabled  = ov->disabled;
     }
 }
 
@@ -1370,6 +1376,15 @@ static void set_skin_shell_override(int ch, const char* skinKey, const ResolvedP
     ov->shape         = clampi(phys->shape,          0,      SHAPE_COUNT - 1);
     ov->shapeAspect   = clampf(phys->shapeAspect,    1.0f,   4.5f);
     ov->shapeAngleDeg = clampf(phys->shapeAngleDeg, -90.0f,  90.0f);
+    ov->disabled      = phys->skinDisabled;
+}
+
+static void set_skin_channel_disabled(int ch, const char* skinKey, const char* baseKhm, bool disabled) {
+    if (ch < 0 || ch >= CH_COUNT || !skinKey || !skinKey[0]) return;
+    ResolvedPhysicalModule phys;
+    resolve_physical_module(ch, skinKey, baseKhm, &phys);
+    phys.skinDisabled = disabled;
+    set_skin_shell_override(ch, skinKey, &phys);
 }
 
 static int count_total_skin_overrides(void) {
@@ -1439,6 +1454,37 @@ static void toggle_unit_channel_by_key(const char* unitKey, bool isPersistent, i
     up->chMask ^= (uint8_t)(1u << ch);
 }
 
+static void set_unit_channel_enabled(const char* unitKey, bool isPersistent, int ch, bool enable) {
+    if (!unitKey || !unitKey[0] || ch < 0 || ch >= CH_COUNT) return;
+    UnitProfile* up = get_or_create_unit_profile(unitKey, isPersistent);
+    if (!up) return;
+    if (enable) {
+        up->chMask |= (uint8_t)(1u << ch);
+        if (up->chCustom[ch]) {
+            up->chCfg[ch].enabled = true;
+        } else if (!g_ch[ch].enabled) {
+            ensure_unit_channel_custom(up, ch);
+            up->chCfg[ch].enabled = true;
+        }
+    } else {
+        up->chMask &= (uint8_t)~(1u << ch);
+    }
+}
+
+static void set_global_channel_enabled(int ch, bool enable) {
+    if (ch < 0 || ch >= CH_COUNT) return;
+    g_ch[ch].enabled = enable;
+    for (int i = 0; i < g_unitProfileCount; ++i) {
+        UnitProfile* u = &g_unitProfiles[i];
+        if (!u->chCustom[ch]) continue;
+        if (!enable) {
+            u->chCfg[ch].enabled = false;
+        } else if ((u->chMask & (1u << ch)) != 0u) {
+            u->chCfg[ch].enabled = true;
+        }
+    }
+}
+
 static void toggle_unit_visible_both_by_key(const char* unitKey, bool isPersistent) {
     UnitProfile* up = get_or_create_unit_profile(unitKey, isPersistent);
     if (!up) return;
@@ -1475,12 +1521,21 @@ static void save_model_overrides_section(int ch, const wchar_t* secName) {
         wchar_t wKey[160], wVal[256];
         MultiByteToWideChar(CP_UTF8, 0, ov->baseName, -1, wKey, 160);
         if (ov->hasShell) {
-            swprintf(wVal, 256, L"%.2f,%.2f,%.2f,%d,%.2f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%.2f,%.1f",
-                     ov->upCm, ov->sideCm, ov->fwdCm,
-                     ov->shellModel, ov->shellScale,
-                     ov->shellYawDeg, ov->shellPitchDeg, ov->shellRollDeg,
-                     ov->shellColorR, ov->shellColorG, ov->shellColorB,
-                     ov->shape, ov->shapeAspect, ov->shapeAngleDeg);
+            if (ov->disabled) {
+                swprintf(wVal, 256, L"%.2f,%.2f,%.2f,%d,%.2f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%.2f,%.1f,1",
+                         ov->upCm, ov->sideCm, ov->fwdCm,
+                         ov->shellModel, ov->shellScale,
+                         ov->shellYawDeg, ov->shellPitchDeg, ov->shellRollDeg,
+                         ov->shellColorR, ov->shellColorG, ov->shellColorB,
+                         ov->shape, ov->shapeAspect, ov->shapeAngleDeg);
+            } else {
+                swprintf(wVal, 256, L"%.2f,%.2f,%.2f,%d,%.2f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%.2f,%.1f",
+                         ov->upCm, ov->sideCm, ov->fwdCm,
+                         ov->shellModel, ov->shellScale,
+                         ov->shellYawDeg, ov->shellPitchDeg, ov->shellRollDeg,
+                         ov->shellColorR, ov->shellColorG, ov->shellColorB,
+                         ov->shape, ov->shapeAspect, ov->shapeAngleDeg);
+            }
         } else {
             swprintf(wVal, 256, L"%.2f,%.2f,%.2f",
                      ov->upCm, ov->sideCm, ov->fwdCm);
@@ -1535,8 +1590,9 @@ static void load_model_overrides_section(int ch, const wchar_t* secName) {
             float sc = 1.0f, yw = 0.0f, pt = 0.0f, rl = 0.0f;
             int sh = g_ch[ch].shape;
             float asp = g_ch[ch].shapeAspect, ang = 0.0f;
-            int parsed = swscanf(eq + 1, L"%f,%f,%f,%d,%f,%f,%f,%f,%d,%d,%d,%d,%f,%f",
-                                 &u, &s, &f, &sm, &sc, &yw, &pt, &rl, &cr, &cg, &cb, &sh, &asp, &ang);
+            int dis = 0;
+            int parsed = swscanf(eq + 1, L"%f,%f,%f,%d,%f,%f,%f,%f,%d,%d,%d,%d,%f,%f,%d",
+                                 &u, &s, &f, &sm, &sc, &yw, &pt, &rl, &cr, &cg, &cb, &sh, &asp, &ang, &dis);
             if (parsed >= 11) {
                 ResolvedPhysicalModule phys;
                 memset(&phys, 0, sizeof(phys));
@@ -1562,6 +1618,7 @@ static void load_model_overrides_section(int ch, const wchar_t* secName) {
                     get_default_shell_light_shape(sm, &phys.shape, &phys.shapeAspect);
                 }
                 phys.skinHasShell  = true;
+                phys.skinDisabled  = (parsed >= 15 && dis != 0);
                 set_skin_shell_override(ch, keyUtf8, &phys);
             } else if (parsed >= 3) {
                 set_model_override(ch, keyUtf8, u, s, f);
@@ -3685,6 +3742,7 @@ static bool resolve_human_helmet_mounts(
             for (int c = 0; c < CH_COUNT; ++c) {
                 g_selInfo.hasModelOverride[c]     = false;
                 g_selInfo.hasSkinShellOverride[c] = false;
+                g_selInfo.skinDisabled[c]         = false;
             }
             snprintf(g_selInfo.helmetBaseName, sizeof(g_selInfo.helmetBaseName),
                      bestSoft ? "%s (Soft Gear)" : "(No Helmet)",
@@ -3865,6 +3923,7 @@ static bool resolve_human_helmet_mounts(
         if (isSelected) {
             g_selInfo.hasModelOverride[c]     = (modOv != NULL);
             g_selInfo.hasSkinShellOverride[c] = (modOv != NULL && modOv->hasShell);
+            g_selInfo.skinDisabled[c]         = outMount->phys[c].skinDisabled;
             g_selInfo.scannedAnchor[c]        = scanned[c];
             g_selInfo.finalLocal[c]           = localPos[c];
         }
@@ -4104,6 +4163,7 @@ static void render_helmet_strobes(const uint8_t* renderer) {
             bool missionMaster = (c == CH_IR) ? g_missionIrOn : g_missionVisOn;
             if (!missionMaster) continue;
             if ((unitMask & (1u << c)) == 0u) continue;
+            if (mount.phys[c].skinDisabled) continue;
 
             /* Light behavior, pattern, color & intensity bind to Unit (or Global). */
             const StrobeChannel* cfg = (up && up->chCustom[c]) ? &up->chCfg[c] : &g_ch[c];
@@ -4395,6 +4455,7 @@ static void render_helmet_shells(const uint8_t* renderer) {
             const StrobeChannel* cfg = (up && up->chCustom[c]) ? &up->chCfg[c] : &g_ch[c];
             if (!cfg->enabled) continue;
             const ResolvedPhysicalModule* phys = &mount.phys[c];
+            if (phys->skinDisabled) continue;
             if (phys->shellModel <= SHELL_NONE || phys->shellModel >= SHELL_COUNT) continue;
             if (c == CH_IR && mount.hasBuiltInStrobe && g_optAutoSkipBuiltIn && !phys->skinHasShell) continue;
 
@@ -5127,13 +5188,15 @@ static void draw_live_editor_window(void) {
     for (int chIdx = 0; chIdx < CH_COUNT; ++chIdx) {
         const StrobeChannel* dispCfg = (editingUnit && activeUp && activeUp->chCustom[chIdx]) ? &activeUp->chCfg[chIdx] : &g_ch[chIdx];
         bool dispOn = dispCfg->enabled && (!editingUnit || ((get_unit_ch_mask_by_key(g_selInfo.unitKey) & (1u << chIdx)) != 0u));
+        bool dispSkinDel = (hasSelSkin && g_selInfo.skinDisabled[chIdx]);
         bool chStar = isSkinTab
                           ? (editingSkin && g_selInfo.hasSkinShellOverride[chIdx])
                           : (editingUnit && activeUp && activeUp->chCustom[chIdx]);
         char chLbl[48];
         snprintf(chLbl, sizeof(chLbl), "%s%s [%s]",
                  chStar ? "*" : "",
-                 k_channelShortNames[chIdx], dispOn ? "ON" : "OFF");
+                 k_channelShortNames[chIdx],
+                 (isSkinTab && editingSkin && dispSkinDel) ? "DEL" : (dispOn ? "ON" : "OFF"));
         uint32_t bg = (g_uiChannel == chIdx) ? IM_COL32(46, 128, 86, 255) : IM_COL32(28, 34, 42, 240);
         uint32_t hv = (g_uiChannel == chIdx) ? IM_COL32(62, 155, 106, 255) : IM_COL32(44, 54, 66, 250);
         float bw = chWidths[chIdx];
@@ -5168,6 +5231,126 @@ static void draw_live_editor_window(void) {
     float cw = winW - 28.0f;
     float y  = ty + 27.0f;
     char  buf[180];
+
+    /* Dedicated 3-Scope Remove / Restore Strip (3D Module + Light Source together):
+     *   - Tabs 0/1/2: Removes/Restores the active channel (IR / Vis #1 / Vis #2) for Unit, Helmet Skin, or Global.
+     *   - Tab 3 (Filters/Keys): Removes/Restores ALL 3 channels at once for Unit, Helmet Skin, or Global. */
+    {
+        float delW = (cw - 8.0f) / 3.0f;
+        const uint32_t colDelBg   = IM_COL32(118, 42, 42, 245);
+        const uint32_t colDelHv   = IM_COL32(158, 56, 56, 255);
+        const uint32_t colResBg   = IM_COL32(42, 112, 74, 245);
+        const uint32_t colResHv   = IM_COL32(58, 146, 98, 255);
+        const uint32_t colDimBg   = IM_COL32(28, 32, 38, 220);
+        const uint32_t colDimHv   = IM_COL32(34, 38, 46, 220);
+
+        if (g_uiTab == 3) {
+            /* ALL-CHANNELS mode (IR + Vis #1 + Vis #2) */
+            bool unitHasAny = false;
+            if (g_selInfo.hasSelected) {
+                uint8_t um = get_unit_ch_mask_by_key(g_selInfo.unitKey);
+                const UnitProfile* upSel = find_unit_profile(g_selInfo.unitKey);
+                for (int c = 0; c < CH_COUNT; ++c) {
+                    const StrobeChannel* uc = (upSel && upSel->chCustom[c]) ? &upSel->chCfg[c] : &g_ch[c];
+                    if (((um & (1u << c)) != 0u) && uc->enabled) { unitHasAny = true; break; }
+                }
+            }
+            const char* uLbl = !g_selInfo.hasSelected ? "Del ALL: Unit (No Sel)"
+                             : (unitHasAny ? "Del ALL: Unit" : "Restore ALL: Unit");
+            if (ui_button(dl, mp, clicked, cx, y, delW, 21.0f, uLbl,
+                          !g_selInfo.hasSelected ? colDimBg : (unitHasAny ? colDelBg : colResBg),
+                          !g_selInfo.hasSelected ? colDimHv : (unitHasAny ? colDelHv : colResHv))) {
+                if (g_selInfo.hasSelected) {
+                    for (int c = 0; c < CH_COUNT; ++c) {
+                        set_unit_channel_enabled(g_selInfo.unitKey, g_selInfo.unitIsPersistent, c, !unitHasAny);
+                    }
+                    activeUp = editingUnit ? find_unit_profile(g_selInfo.unitKey) : NULL;
+                    save_settings_ini();
+                }
+            }
+
+            bool skinHasAny = false;
+            if (hasSelSkin) {
+                for (int c = 0; c < CH_COUNT; ++c) {
+                    ResolvedPhysicalModule rp;
+                    resolve_physical_module(c, g_selInfo.helmetSkinKey, g_selInfo.helmetBaseName, &rp);
+                    if (!rp.skinDisabled) { skinHasAny = true; break; }
+                }
+            }
+            const char* sLbl = !hasSelSkin ? "Del ALL: Skin (No Helm)"
+                             : (skinHasAny ? "Del ALL: Skin" : "Restore ALL: Skin");
+            if (ui_button(dl, mp, clicked, cx + delW + 4.0f, y, delW, 21.0f, sLbl,
+                          !hasSelSkin ? colDimBg : (skinHasAny ? colDelBg : colResBg),
+                          !hasSelSkin ? colDimHv : (skinHasAny ? colDelHv : colResHv))) {
+                if (hasSelSkin) {
+                    for (int c = 0; c < CH_COUNT; ++c) {
+                        set_skin_channel_disabled(c, g_selInfo.helmetSkinKey, g_selInfo.helmetBaseName, skinHasAny);
+                        g_selInfo.skinDisabled[c] = skinHasAny;
+                    }
+                    save_settings_ini();
+                }
+            }
+
+            bool globalHasAny = (g_ch[CH_IR].enabled || g_ch[CH_VIS1].enabled || g_ch[CH_VIS2].enabled);
+            if (ui_button(dl, mp, clicked, cx + (delW + 4.0f) * 2.0f, y, delW, 21.0f,
+                          globalHasAny ? "Del ALL: Global" : "Restore ALL: Global",
+                          globalHasAny ? colDelBg : colResBg,
+                          globalHasAny ? colDelHv : colResHv)) {
+                for (int c = 0; c < CH_COUNT; ++c) {
+                    set_global_channel_enabled(c, !globalHasAny);
+                }
+                save_settings_ini();
+            }
+        } else {
+            /* PER-CHANNEL mode (active channel g_uiChannel: 3D Module + Light Source together) */
+            bool unitChOn = false;
+            if (g_selInfo.hasSelected) {
+                uint8_t um = get_unit_ch_mask_by_key(g_selInfo.unitKey);
+                const UnitProfile* upSel = find_unit_profile(g_selInfo.unitKey);
+                const StrobeChannel* uc = (upSel && upSel->chCustom[g_uiChannel]) ? &upSel->chCfg[g_uiChannel] : &g_ch[g_uiChannel];
+                unitChOn = ((um & (1u << g_uiChannel)) != 0u) && uc->enabled;
+            }
+            const char* uLbl = !g_selInfo.hasSelected ? "Del Unit (No Sel)"
+                             : (unitChOn ? "Del Unit (3D+Light)" : "Restore Unit");
+            if (ui_button(dl, mp, clicked, cx, y, delW, 21.0f, uLbl,
+                          !g_selInfo.hasSelected ? colDimBg : (unitChOn ? colDelBg : colResBg),
+                          !g_selInfo.hasSelected ? colDimHv : (unitChOn ? colDelHv : colResHv))) {
+                if (g_selInfo.hasSelected) {
+                    set_unit_channel_enabled(g_selInfo.unitKey, g_selInfo.unitIsPersistent, g_uiChannel, !unitChOn);
+                    activeUp = editingUnit ? find_unit_profile(g_selInfo.unitKey) : NULL;
+                    save_settings_ini();
+                }
+            }
+
+            bool skinChDel = false;
+            if (hasSelSkin) {
+                ResolvedPhysicalModule rp;
+                resolve_physical_module(g_uiChannel, g_selInfo.helmetSkinKey, g_selInfo.helmetBaseName, &rp);
+                skinChDel = rp.skinDisabled;
+            }
+            const char* sLbl = !hasSelSkin ? "Del Skin (No Helm)"
+                             : (skinChDel ? "Restore Skin" : "Del Skin (3D+Light)");
+            if (ui_button(dl, mp, clicked, cx + delW + 4.0f, y, delW, 21.0f, sLbl,
+                          !hasSelSkin ? colDimBg : (skinChDel ? colResBg : colDelBg),
+                          !hasSelSkin ? colDimHv : (skinChDel ? colResHv : colDelHv))) {
+                if (hasSelSkin) {
+                    set_skin_channel_disabled(g_uiChannel, g_selInfo.helmetSkinKey, g_selInfo.helmetBaseName, !skinChDel);
+                    g_selInfo.skinDisabled[g_uiChannel] = !skinChDel;
+                    save_settings_ini();
+                }
+            }
+
+            bool globChOn = g_ch[g_uiChannel].enabled;
+            if (ui_button(dl, mp, clicked, cx + (delW + 4.0f) * 2.0f, y, delW, 21.0f,
+                          globChOn ? "Del Global (3D+Light)" : "Restore Global",
+                          globChOn ? colDelBg : colResBg,
+                          globChOn ? colDelHv : colResHv)) {
+                set_global_channel_enabled(g_uiChannel, !globChOn);
+                save_settings_ini();
+            }
+        }
+        y += 25.0f;
+    }
 
     /* Resolve Light target (Unit or Global) */
     StrobeChannel scratchCfg = g_ch[g_uiChannel];
@@ -5502,9 +5685,11 @@ static void draw_live_editor_window(void) {
         /* --- TAB 1: 1:1 3D MODULE SHELL (Helmet-Skin or Global: Model, Emitter Shape, Body RGB, Scale, Offset, Angles) --- */
         ui_rect_filled(dl, cx, y, cx + cw, y + 40.0f, IM_COL32(24, 30, 38, 245), 4.0f);
         ui_rect(dl, cx, y, cx + cw, y + 40.0f, IM_COL32(75, 130, 105, 180), 4.0f, 1.0f);
-        snprintf(buf, sizeof(buf), "Active Module [%s]: %s",
-                 k_channelShortNames[g_uiChannel], k_shellNames[editPhys.shellModel]);
-        ui_text(dl, cx + 8.0f, y + 4.0f, IM_COL32(150, 235, 190, 255), buf);
+        snprintf(buf, sizeof(buf), "Active Module [%s]: %s%s",
+                 k_channelShortNames[g_uiChannel], k_shellNames[editPhys.shellModel],
+                 editPhys.skinDisabled ? "  [REMOVED: 3D+Light]" : "");
+        ui_text(dl, cx + 8.0f, y + 4.0f,
+                editPhys.skinDisabled ? IM_COL32(255, 135, 125, 255) : IM_COL32(150, 235, 190, 255), buf);
         ui_text(dl, cx + 8.0f, y + 21.0f, IM_COL32(190, 212, 226, 255), k_shellSpecNotes[editPhys.shellModel]);
         y += 45.0f;
 
@@ -5528,6 +5713,7 @@ static void draw_live_editor_window(void) {
                 editPhys.shellScale = get_default_shell_scale(m);
                 get_default_shell_light_shape(m, &editPhys.shape, &editPhys.shapeAspect);
                 editPhys.shapeAngleDeg = 0.0f;
+                if (m != SHELL_NONE) editPhys.skinDisabled = false;
                 physModified = true;
             }
         }
@@ -5763,9 +5949,10 @@ static void draw_live_editor_window(void) {
                      g_selInfo.scannedAnchor[g_uiChannel].z * 100.0f,
                      g_selInfo.domeRadiusMm);
             ui_text(dl, cx + 8.0f, y + 46.0f, IM_COL32(185, 210, 225, 255), buf);
-            const char* ovStatus = g_selInfo.hasSkinShellOverride[g_uiChannel] ? "SKIN BOUND (3D+Offset)"
+            const char* ovStatus = g_selInfo.skinDisabled[g_uiChannel]         ? "SKIN REMOVED (3D+Light)"
+                                 : (g_selInfo.hasSkinShellOverride[g_uiChannel] ? "SKIN BOUND (3D+Offset)"
                                  : (g_selInfo.hasModelOverride[g_uiChannel]     ? "OFFSET ONLY"
-                                                                                : "Inheriting Global");
+                                                                                : "Inheriting Global"));
             snprintf(buf, sizeof(buf), "Auto V-Lite Slots: %d  |  Skin Binding: %s",
                      g_selInfo.autoVisCount, ovStatus);
             ui_text(dl, cx + 8.0f, y + 66.0f, IM_COL32(170, 225, 195, 255), buf);
