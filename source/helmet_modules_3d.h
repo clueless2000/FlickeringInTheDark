@@ -44,7 +44,9 @@ enum {
     SHELL_MS2000    = 3,
     SHELL_MANTA     = 4,
     SHELL_TRILOBYTE = 5,
-    SHELL_COUNT     = 6
+    SHELL_GLOWSTICK = 6,
+    SHELL_IR_PATCH  = 7,
+    SHELL_COUNT     = 8
 };
 
 static const char* const k_shellNames[SHELL_COUNT] = {
@@ -53,7 +55,9 @@ static const char* const k_shellNames[SHELL_COUNT] = {
     "Core Survival HEL-STAR 6",
     "ACR MS-2000(M) Strobe",
     "S&S Precision Manta Strobe",
-    "Adventure Tactical Trilobyte"
+    "Adventure Tactical Trilobyte",
+    "Cyalume ChemLight (Glowstick)",
+    "Laser-Cut IR Velcro Patch"
 };
 
 static const char* const k_shellShortNames[SHELL_COUNT] = {
@@ -62,7 +66,9 @@ static const char* const k_shellShortNames[SHELL_COUNT] = {
     "HEL-STAR 6",
     "MS-2000",
     "Manta",
-    "Trilobyte"
+    "Trilobyte",
+    "Glowstick",
+    "IR Patch"
 };
 
 static const char* const k_shellSpecNotes[SHELL_COUNT] = {
@@ -71,7 +77,9 @@ static const char* const k_shellSpecNotes[SHELL_COUNT] = {
     "1:1 Replica: 86 x 56 x 34 mm (sculpted frame + smoked dome + 4 reflectors)",
     "1:1 Replica: 114 x 56 x 28 mm (body + silver slider + IR dome/xenon tube)",
     "1:1 Replica: 75 x 51 x 33 mm (clear dome + green PCB/CR123A + ribbed cap)",
-    "1:1 Replica: 82 x 56 x 32 mm (frosted 180-deg dome + tri-lobe LED ring)"
+    "1:1 Replica: 82 x 56 x 32 mm (frosted 180-deg dome + tri-lobe LED ring)",
+    "1:1 Replica: 150 x 15 mm Cyalume Glowstick (adjustable length, thickness & angle)",
+    "1:1 Replica: 89 x 51 x 2.8 mm Laser-Cut Cordura + SOLAS IR Patch (26 designs)"
 };
 
 /* Material IDs encoded per vertex for the 3D shell shader */
@@ -1323,6 +1331,191 @@ static void build_shell_trilobyte(ShellMeshBuf* b) {
     smb_finalize_passes(b);
 }
 
+/* =========================================================================
+ * MODULE 6: Cyalume 6-inch Tactical ChemLight / Glowstick (150 x 15 mm)
+ *
+ * Modeled after real military MOLLE/helmet glowsticks:
+ *   - Flared hexagonal/cylindrical top cap collar (+Z = +61..+74 mm)
+ *   - Translucent glowing polyethylene tube (-55..+61 mm) with internal glowing
+ *     chemiluminescent core rod so center shines bright white-tinted while edges
+ *     saturate richly in R / G / B / Y / Cyan / IR
+ *   - Tapered bottom pinch base + iconic J-hook lanyard clip (-75..-55 mm)
+ *   - Scales independently in Length (Z) and Thickness (X, Y) via uScale vec3!
+ * ========================================================================= */
+static void build_shell_glowstick(ShellMeshBuf* b) {
+    const float cy = 0.0092f; /* sits cleanly against MOLLE / helmet surface (y=0) */
+    const float pi = 3.14159265358979323846f;
+
+    /* 1. Inner glowing chemiluminescent liquid core rod (Pass 1A opaque emissive heart) */
+    smb_push_cylinder_z(b, 0.0f, cy, -0.052f, 0.064f, 0.0052f, 0.0052f, 10,
+                        0.0f, 0, SMAT_LED_EMITTER, SMAT_LED_EMITTER, 1.00f);
+
+    /* 2. Bottom tapered pinch collar + iconic J-hook lanyard clip (Pass 1A tinted polymer) */
+    {
+        const int segs = 10;
+        float zA = -0.055f, rA = 0.0074f;
+        float zB = -0.063f, rB = 0.0046f;
+        for (int i = 0; i < segs; ++i) {
+            float a0 = (2.0f * pi) * ((float)i / (float)segs);
+            float a1 = (2.0f * pi) * ((float)(i + 1) / (float)segs);
+            float c0 = cosf(a0), s0 = sinf(a0);
+            float c1 = cosf(a1), s1 = sinf(a1);
+            smb_push_tri_smooth_ccw(b,
+                rA * c0, cy + rA * s0, zA, c0, s0, -0.35f, 0.65f, 0.85f,
+                rA * c1, cy + rA * s1, zA, c1, s1, -0.35f, 0.65f, 0.85f,
+                rB * c1, cy + rB * s1, zB, c1, s1, -0.35f, 0.45f, 0.78f,
+                SMAT_ACCENT_SWITCH);
+            smb_push_tri_smooth_ccw(b,
+                rA * c0, cy + rA * s0, zA, c0, s0, -0.35f, 0.65f, 0.85f,
+                rB * c1, cy + rB * s1, zB, c1, s1, -0.35f, 0.45f, 0.78f,
+                rB * c0, cy + rB * s0, zB, c0, s0, -0.35f, 0.45f, 0.78f,
+                SMAT_ACCENT_SWITCH);
+        }
+        /* Sculpted J-hook neck + bottom curl + open hook tip (just like Cyalume ChemLight!) */
+        smb_push_box_ao(b, -0.0046f, cy - 0.0022f, -0.0725f, -0.0014f, cy + 0.0022f, -0.0620f,
+                        SMAT_ACCENT_SWITCH, 0.40f, 0.76f, 0.90f);
+        smb_push_box_ao(b, -0.0044f, cy - 0.0022f, -0.0752f,  0.0044f, cy + 0.0022f, -0.0718f,
+                        SMAT_ACCENT_SWITCH, 0.35f, 0.72f, 0.86f);
+        smb_push_box_ao(b,  0.0016f, cy - 0.0022f, -0.0725f,  0.0046f, cy + 0.0022f, -0.0668f,
+                        SMAT_ACCENT_SWITCH, 0.38f, 0.76f, 0.88f);
+    }
+
+    /* 3. Main translucent polyethylene glowing cylinder tube (Pass 1B + Pass 1C 3D bloom) */
+    smb_push_cylinder_z(b, 0.0f, cy, -0.056f, 0.062f, 0.0077f, 0.0077f, 14,
+                        0.0f, 0, SMAT_TRANSLUCENT, SMAT_TRANSLUCENT, 1.00f);
+
+    /* 4. Top flared hexagonal/cylindrical Cyalume cap collar (+60..+74 mm) */
+    {
+        const int segs = 12;
+        float zNeck = 0.059f, rNeck = 0.0077f;
+        float zBot  = 0.062f, rCap  = 0.0098f;
+        float zTop  = 0.0745f;
+        for (int i = 0; i < segs; ++i) {
+            float a0 = (2.0f * pi) * ((float)i / (float)segs);
+            float a1 = (2.0f * pi) * ((float)(i + 1) / (float)segs);
+            float c0 = cosf(a0), s0 = sinf(a0);
+            float c1 = cosf(a1), s1 = sinf(a1);
+            smb_push_tri_smooth_ccw(b,
+                rNeck * c0, cy + rNeck * s0, zNeck, c0, s0, -0.45f, 0.90f, 0.86f,
+                rNeck * c1, cy + rNeck * s1, zNeck, c1, s1, -0.45f, 0.90f, 0.86f,
+                rCap  * c1, cy + rCap  * s1, zBot,  c1, s1, -0.45f, 0.85f, 0.92f,
+                SMAT_TRANSLUCENT);
+            smb_push_tri_smooth_ccw(b,
+                rNeck * c0, cy + rNeck * s0, zNeck, c0, s0, -0.45f, 0.90f, 0.86f,
+                rCap  * c1, cy + rCap  * s1, zBot,  c1, s1, -0.45f, 0.85f, 0.92f,
+                rCap  * c0, cy + rCap  * s0, zBot,  c0, s0, -0.45f, 0.85f, 0.92f,
+                SMAT_TRANSLUCENT);
+            smb_push_tri_smooth_ccw(b,
+                rCap * c0, cy + rCap * s0, zBot, c0, s0, 0.0f, 0.82f, 0.90f,
+                rCap * c1, cy + rCap * s1, zBot, c1, s1, 0.0f, 0.82f, 0.90f,
+                rCap * c1, cy + rCap * s1, zTop, c1, s1, 0.0f, 0.78f, 0.96f,
+                SMAT_TRANSLUCENT);
+            smb_push_tri_smooth_ccw(b,
+                rCap * c0, cy + rCap * s0, zBot, c0, s0, 0.0f, 0.82f, 0.90f,
+                rCap * c1, cy + rCap * s1, zTop, c1, s1, 0.0f, 0.78f, 0.96f,
+                rCap * c0, cy + rCap * s0, zTop, c0, s0, 0.0f, 0.78f, 0.96f,
+                SMAT_TRANSLUCENT);
+            smb_push_tri_smooth_ccw(b,
+                0.0f,      cy,             zTop, 0.0f, 0.0f, 1.0f, 0.80f, 0.98f,
+                rCap * c0, cy + rCap * s0, zTop, 0.0f, 0.0f, 1.0f, 0.78f, 0.95f,
+                rCap * c1, cy + rCap * s1, zTop, 0.0f, 0.0f, 1.0f, 0.78f, 0.95f,
+                SMAT_TRANSLUCENT);
+        }
+    }
+
+    smb_finalize_passes(b);
+}
+
+/* =========================================================================
+ * MODULE 7: Flexible Laser-Cut Cordura + SOLAS IR Velcro Patch (89 x 51 x 2.8 mm)
+ *
+ * Real-world 3.5" x 2.0" tactical Velcro IR patch subdivided into a 16 x 8
+ * flexible grid so the vertex shader can wrap it smoothly onto curved helmets,
+ * rounded pouches, shoulder straps, and curved plate carriers with zero floating corners!
+ *   - Bottom black hook-Velcro base rim (y = 0.0 .. 1.1 mm)
+ *   - Top matte woven Cordura + recessed SOLAS IR retro-reflective film (y = 1.1 .. 2.8 mm)
+ *   - Width along X (89 mm), Height along Z (51 mm), flush at y = 0!
+ * ========================================================================= */
+static void build_shell_ir_patch(ShellMeshBuf* b) {
+    const int nx = 16;
+    const int nz = 8;
+    const float hxT = 0.0445f, hzT = 0.0255f; /* Top Cordura slab (89 x 51 mm) */
+    const float hxB = 0.0451f, hzB = 0.0261f; /* Hook-Velcro lip (90.2 x 52.2 mm) */
+    const float y0  = 0.0000f, y1  = 0.0011f, y2 = 0.0028f;
+
+    /* 1. Subdivided 16x8 top Cordura/SOLAS face (+Y) & bottom Velcro face (-Y) */
+    for (int iz = 0; iz < nz; ++iz) {
+        float tz0 = (float)iz / (float)nz;
+        float tz1 = (float)(iz + 1) / (float)nz;
+        float zt0 = -hzT + 2.0f * hzT * tz0;
+        float zt1 = -hzT + 2.0f * hzT * tz1;
+        float zb0 = -hzB + 2.0f * hzB * tz0;
+        float zb1 = -hzB + 2.0f * hzB * tz1;
+        for (int ix = 0; ix < nx; ++ix) {
+            float tx0 = (float)ix / (float)nx;
+            float tx1 = (float)(ix + 1) / (float)nx;
+            float xt0 = -hxT + 2.0f * hxT * tx0;
+            float xt1 = -hxT + 2.0f * hxT * tx1;
+            float xb0 = -hxB + 2.0f * hxB * tx0;
+            float xb1 = -hxB + 2.0f * hxB * tx1;
+
+            /* Top face (+Y, matId = SMAT_BODY_FRAME) */
+            smb_push_quad_flat_ao(b,
+                xt0, y2, zt1,  xt1, y2, zt1,  xt1, y2, zt0,  xt0, y2, zt0,
+                SMAT_BODY_FRAME, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+            /* Bottom backing face (-Y, matId = SMAT_DARK_HARDWARE) */
+            smb_push_quad_flat_ao(b,
+                xb0, y0, zb0,  xb1, y0, zb0,  xb1, y0, zb1,  xb0, y0, zb1,
+                SMAT_DARK_HARDWARE, 0.0f, 0.0f, 0.0f, 0.0f, 0.45f, 0.45f, 0.45f, 0.45f);
+        }
+    }
+
+    /* 2. Subdivided perimeter walls (Velcro lower rim y0..y1 + Cordura upper lip y1..y2) */
+    for (int ix = 0; ix < nx; ++ix) {
+        float tx0 = (float)ix / (float)nx;
+        float tx1 = (float)(ix + 1) / (float)nx;
+        float xt0 = -hxT + 2.0f * hxT * tx0, xt1 = -hxT + 2.0f * hxT * tx1;
+        float xb0 = -hxB + 2.0f * hxB * tx0, xb1 = -hxB + 2.0f * hxB * tx1;
+        /* +Z edge (top edge) */
+        smb_push_quad_flat_ao(b, xb0, y0,  hzB, xb1, y0,  hzB, xb1, y1,  hzB, xb0, y1,  hzB,
+                              SMAT_DARK_HARDWARE, 0.0f, 0.0f, 0.0f, 0.0f, 0.45f, 0.45f, 0.72f, 0.72f);
+        smb_push_quad_flat_ao(b, xt0, y1,  hzT, xt1, y1,  hzT, xt1, y2,  hzT, xt0, y2,  hzT,
+                              SMAT_BODY_FRAME,    0.0f, 0.0f, 0.0f, 0.0f, 0.78f, 0.78f, 0.96f, 0.96f);
+        /* -Z edge (bottom edge) */
+        smb_push_quad_flat_ao(b, xb1, y0, -hzB, xb0, y0, -hzB, xb0, y1, -hzB, xb1, y1, -hzB,
+                              SMAT_DARK_HARDWARE, 0.0f, 0.0f, 0.0f, 0.0f, 0.45f, 0.45f, 0.72f, 0.72f);
+        smb_push_quad_flat_ao(b, xt1, y1, -hzT, xt0, y1, -hzT, xt0, y2, -hzT, xt1, y2, -hzT,
+                              SMAT_BODY_FRAME,    0.0f, 0.0f, 0.0f, 0.0f, 0.78f, 0.78f, 0.96f, 0.96f);
+        /* Velcro lip ledge (+Y step between hxB/hzB and hxT/hzT) */
+        smb_push_quad_flat_ao(b, xb0, y1,  hzB, xb1, y1,  hzB, xt1, y1,  hzT, xt0, y1,  hzT,
+                              SMAT_DARK_HARDWARE, 0.0f, 0.0f, 0.0f, 0.0f, 0.70f, 0.70f, 0.72f, 0.72f);
+        smb_push_quad_flat_ao(b, xt0, y1, -hzT, xt1, y1, -hzT, xb1, y1, -hzB, xb0, y1, -hzB,
+                              SMAT_DARK_HARDWARE, 0.0f, 0.0f, 0.0f, 0.0f, 0.72f, 0.72f, 0.70f, 0.70f);
+    }
+    for (int iz = 0; iz < nz; ++iz) {
+        float tz0 = (float)iz / (float)nz;
+        float tz1 = (float)(iz + 1) / (float)nz;
+        float zt0 = -hzT + 2.0f * hzT * tz0, zt1 = -hzT + 2.0f * hzT * tz1;
+        float zb0 = -hzB + 2.0f * hzB * tz0, zb1 = -hzB + 2.0f * hzB * tz1;
+        /* +X edge */
+        smb_push_quad_flat_ao(b,  hxB, y0, zb1,  hxB, y0, zb0,  hxB, y1, zb0,  hxB, y1, zb1,
+                              SMAT_DARK_HARDWARE, 0.0f, 0.0f, 0.0f, 0.0f, 0.45f, 0.45f, 0.72f, 0.72f);
+        smb_push_quad_flat_ao(b,  hxT, y1, zt1,  hxT, y1, zt0,  hxT, y2, zt0,  hxT, y2, zt1,
+                              SMAT_BODY_FRAME,    0.0f, 0.0f, 0.0f, 0.0f, 0.78f, 0.78f, 0.96f, 0.96f);
+        /* -X edge */
+        smb_push_quad_flat_ao(b, -hxB, y0, zb0, -hxB, y0, zb1, -hxB, y1, zb1, -hxB, y1, zb0,
+                              SMAT_DARK_HARDWARE, 0.0f, 0.0f, 0.0f, 0.0f, 0.45f, 0.45f, 0.72f, 0.72f);
+        smb_push_quad_flat_ao(b, -hxT, y1, zt0, -hxT, y1, zt1, -hxT, y2, zt1, -hxT, y2, zt0,
+                              SMAT_BODY_FRAME,    0.0f, 0.0f, 0.0f, 0.0f, 0.78f, 0.78f, 0.96f, 0.96f);
+        /* Velcro lip ledge */
+        smb_push_quad_flat_ao(b,  hxT, y1, zt1,  hxB, y1, zb1,  hxB, y1, zb0,  hxT, y1, zt0,
+                              SMAT_DARK_HARDWARE, 0.0f, 0.0f, 0.0f, 0.0f, 0.72f, 0.70f, 0.70f, 0.72f);
+        smb_push_quad_flat_ao(b, -hxB, y1, zb1, -hxT, y1, zt1, -hxT, y1, zt0, -hxB, y1, zb0,
+                              SMAT_DARK_HARDWARE, 0.0f, 0.0f, 0.0f, 0.0f, 0.70f, 0.72f, 0.72f, 0.70f);
+    }
+    smb_finalize_passes(b);
+}
+
 /* Return the exact local-space coordinates (in meters) of the module's internal light source
  * so Pass 2 (SDF additive bloom & flare) locks 1:1 onto the internal emitter! */
 static void get_shell_internal_light_local(int shellModel, float* ox, float* oy, float* oz) {
@@ -1341,6 +1534,12 @@ static void get_shell_internal_light_local(int shellModel, float* ox, float* oy,
             break;
         case SHELL_TRILOBYTE:
             *ox = 0.0f; *oy = 0.0275f; *oz = -0.0020f;
+            break;
+        case SHELL_GLOWSTICK:
+            *ox = 0.0f; *oy = 0.0092f; *oz = 0.0040f;
+            break;
+        case SHELL_IR_PATCH:
+            *ox = 0.0f; *oy = 0.0030f; *oz = 0.0000f;
             break;
         default:
             *ox = 0.0f; *oy = 0.0f; *oz = 0.0f;
@@ -1393,8 +1592,9 @@ static const char* const k_shellVertSrc =
     "uniform vec3  uAxisX;\n"
     "uniform vec3  uAxisY;\n"
     "uniform vec3  uAxisZ;\n"
-    "uniform float uScale;\n"
+    "uniform vec3  uScale;\n" /* (thickX, thickY, lengthZ) for non-uniform scaling (e.g. glowstick length/thickness) */
     "uniform vec4  uSceneFlags;\n" /* x=hasUBO, y=hasShadowMap, z=passMode(0=opaque,1=translucent,2=3D bloom), w=expandMeters */
+    "uniform vec4  uPatchCurve;\n" /* x=curvX(1/m), y=curvZ(1/m), z=enableBend(>0.5 for IR patch), w=0 */
     "out vec3  vWorldPos;\n"
     "out vec3  vWorldNorm;\n"
     "out vec3  vLocalMm;\n"
@@ -1403,15 +1603,47 @@ static const char* const k_shellVertSrc =
     "out float vGlowW;\n"
     "out float vAo;\n"
     "void main() {\n"
-    "    vec3 p  = inPos * uScale;\n"
+    "    vec3 sc = max(uScale, vec3(0.001));\n"
+    "    vec3 p  = inPos * sc;\n"
+    "    vec3 invSc = vec3(1.0) / sc;\n"
+    "    vec3 ln = normalize(inNorm * invSc);\n"
+    "    if (uPatchCurve.z > 0.5) {\n"
+    "        /* Exact arc-length-preserving cylindrical/spherical bend for flexible Velcro IR patches */\n"
+    "        float kx = uPatchCurve.x;\n"
+    "        float kz = uPatchCurve.y;\n"
+    "        float thick = p.y;\n"
+    "        float bx = p.x, sagX = 0.0, sx = 0.0, cx = 1.0;\n"
+    "        if (abs(kx) > 0.001) {\n"
+    "            float rx = 1.0 / kx;\n"
+    "            float thX = clamp(p.x * kx, -1.25, 1.25);\n"
+    "            sx = sin(thX); cx = cos(thX);\n"
+    "            bx = (rx + thick) * sx;\n"
+    "            sagX = rx * (1.0 - cx);\n"
+    "        }\n"
+    "        float bz = p.z, sagZ = 0.0, sz = 0.0, cz = 1.0;\n"
+    "        if (abs(kz) > 0.001) {\n"
+    "            float rz = 1.0 / kz;\n"
+    "            float thZ = clamp(p.z * kz, -1.25, 1.25);\n"
+    "            sz = sin(thZ); cz = cos(thZ);\n"
+    "            bz = (rz + thick) * sz;\n"
+    "            sagZ = rz * (1.0 - cz);\n"
+    "        }\n"
+    "        p = vec3(bx, thick * cx * cz - (sagX + sagZ), bz);\n"
+    "        /* Analytically tilt local normal to follow curved surface */\n"
+    "        float nx1 = ln.x * cx + ln.y * sx;\n"
+    "        float ny1 = -ln.x * sx + ln.y * cx;\n"
+    "        float nz2 = ln.z * cz + ny1 * sz;\n"
+    "        float ny2 = -ln.z * sz + ny1 * cz;\n"
+    "        ln = normalize(vec3(nx1, ny2, nz2));\n"
+    "    }\n"
     "    vec3 wp = uOrigin + uAxisX * p.x + uAxisY * p.y + uAxisZ * p.z;\n"
-    "    vec3 wn = normalize(uAxisX * inNorm.x + uAxisY * inNorm.y + uAxisZ * inNorm.z);\n"
+    "    vec3 wn = normalize(uAxisX * ln.x + uAxisY * ln.y + uAxisZ * ln.z);\n"
     "    if (uSceneFlags.z > 1.5) {\n"
     "        wp += wn * uSceneFlags.w;\n"
     "    }\n"
     "    vWorldPos  = wp;\n"
     "    vWorldNorm = wn;\n"
-    "    vLocalMm   = inPos * 1000.0;\n" /* local coordinates in millimeters for procedural micro-texture */
+    "    vLocalMm   = inPos * 1000.0;\n" /* unbent local coordinates in mm so UV & weave never distort! */
     "    vMatId     = inMatGlowAo.x;\n"
     "    vGlowW     = inMatGlowAo.y;\n"
     "    vAo        = inMatGlowAo.z;\n"
@@ -1455,6 +1687,8 @@ static const char* const k_shellFragSrc =
     "    vec4  inShadowSize;\n"
     "};\n"
     "uniform sampler2DShadow uShadowMap;\n"
+    "uniform sampler2D uPatchAtlas;\n"
+    "uniform vec4  uPatchInfo;\n"    /* x=patchDesignIndex(0..25), y=0, z=0, w=0 */
     "uniform vec3  uCamPos;\n"
     "uniform vec3  uBodyColor;\n"
     "uniform vec3  uLightColor;\n"
@@ -1586,13 +1820,56 @@ static const char* const k_shellFragSrc =
     "    vec3  specTint  = dirColor * (0.20 + 0.80 * shadowF) + ambLight * 0.65;\n"
     "\n"
     "    if (matId == 0) {\n"
-    "        /* Matte bead-blasted tactical polymer / Velcro housing (vivid linear uBodyColor!) */\n"
-    "        float micro = 1.0 + fineGrain * 0.16 + medWear * 0.10;\n"
-    "        /* Subtle worn edge bevel highlight on upward crests */\n"
-    "        float edgeWear = smoothstep(0.88, 1.0, ao) * (0.04 + 0.04 * max(medWear, 0.0));\n"
-    "        baseCol = bodyLin * micro + vec3(edgeWear) * (0.25 + 0.75 * bodyLin);\n"
-    "        specPow = 18.0;\n"
-    "        specStr = 0.08 + 0.04 * (0.5 + fineGrain);\n"
+    "        if (model == 7 && vLocalMm.y > 2.35) {\n"
+    "            /* Dual-Mode Velcro Patch (89 x 51 mm): Stencil IR (A=0) OR Full-Color + IR Mask (A=128..255)\n"
+    "             * uPatchInfo = (patchIndex, atlasCols, atlasRows, totalPatchCount) */\n"
+    "            float pu   = clamp(0.5 - vLocalMm.x / 89.0, 0.004, 0.996);\n"
+    "            float pv   = clamp(0.5 - vLocalMm.z / 51.0, 0.004, 0.996);\n"
+    "            int   pMax = max(int(uPatchInfo.w + 0.5) - 1, 0);\n"
+    "            int   pIdx = clamp(int(uPatchInfo.x + 0.5), 0, pMax);\n"
+    "            int   cols = max(int(uPatchInfo.y + 0.5), 1);\n"
+    "            float rows = max(uPatchInfo.z, 1.0);\n"
+    "            float pCol = float(pIdx - (pIdx / cols) * cols);\n"
+    "            float pRow = float(pIdx / cols);\n"
+    "            vec2  aUV  = vec2((pCol + pu) / float(cols), (pRow + pv) / rows);\n"
+    "            vec4  pTex = texture(uPatchAtlas, aUV);\n"
+    "            /* Woven Cordura nylon cross-hatch & SOLAS honeycomb micro-textures */\n"
+    "            float weave = sin(vLocalMm.x * 7.5) * sin(vLocalMm.z * 7.5) * 0.06;\n"
+    "            float cell  = 0.92 + 0.08 * sin(vLocalMm.x * 3.1) * cos(vLocalMm.z * 3.1);\n"
+    "            float irMask;\n"
+    "            if (pTex.a > 0.25) {\n"
+    "                /* Full-Color Patch + optional companion *_ir.png mask (A encodes 128..255 -> 0..1) */\n"
+    "                irMask = clamp((pTex.a - (128.0 / 255.0)) / (127.0 / 255.0), 0.0, 1.0);\n"
+    "                vec3 artLin = pow(clamp(pTex.rgb, vec3(0.0), vec3(1.0)), vec3(2.2));\n"
+    "                float texMod = mix(1.0 + weave * 0.85 + fineGrain * 0.08, cell, irMask);\n"
+    "                float cutEdge = smoothstep(0.08, 0.48, irMask) * (1.0 - smoothstep(0.52, 0.92, irMask));\n"
+    "                baseCol = artLin * texMod * (1.0 - cutEdge * 0.35);\n"
+    "                specPow = mix(18.0, 66.0, irMask);\n"
+    "                specStr = mix(0.07, 0.36, irMask);\n"
+    "            } else {\n"
+    "                /* Classic Laser-Cut Stencil Patch: Cordura tinted by Body Color + warm-silver SOLAS IR */\n"
+    "                irMask = pTex.r;\n"
+    "                vec3 cordura = bodyLin * (1.0 + weave + fineGrain * 0.10);\n"
+    "                vec3 irVinyl = vec3(0.42, 0.41, 0.36) * cell;\n"
+    "                float cutEdge = smoothstep(0.08, 0.48, irMask) * (1.0 - smoothstep(0.52, 0.92, irMask));\n"
+    "                baseCol = mix(cordura, irVinyl, irMask) * (1.0 - cutEdge * 0.45);\n"
+    "                specPow = mix(16.0, 62.0, irMask);\n"
+    "                specStr = mix(0.06, 0.34, irMask);\n"
+    "            }\n"
+    "            /* Retro-reflective IR blaze under NVG (or visible glow if user enables visible emit!) */\n"
+    "            float retro = 0.52 + 0.48 * pow(ndv, 1.35);\n"
+    "            float irGain = mix(2.35, 1.15, isVis);\n"
+    "            vec3  glowTint = mix(lightLin, vec3(1.0), mix(0.68, 0.35, isVis));\n"
+    "            emissive = glowTint * (irMask * coreMag * retro * irGain);\n"
+    "        } else {\n"
+    "            /* Matte bead-blasted tactical polymer / Velcro housing (vivid linear uBodyColor!) */\n"
+    "            float micro = 1.0 + fineGrain * 0.16 + medWear * 0.10;\n"
+    "            /* Subtle worn edge bevel highlight on upward crests */\n"
+    "            float edgeWear = smoothstep(0.88, 1.0, ao) * (0.04 + 0.04 * max(medWear, 0.0));\n"
+    "            baseCol = bodyLin * micro + vec3(edgeWear) * (0.25 + 0.75 * bodyLin);\n"
+    "            specPow = 18.0;\n"
+    "            specStr = 0.08 + 0.04 * (0.5 + fineGrain);\n"
+    "        }\n"
     "    } else if (matId == 1) {\n"
     "        /* Semi-Translucent Optical Light Window / Dome / Silicone (Pass 1B alpha-blended!)\n"
     "         * 1:1 physically bound 3D light core driven directly by user Core Intensity, Core Size & Master Bright. */\n"
@@ -1633,6 +1910,16 @@ static const char* const k_shellFragSrc =
     "            specPow = 88.0;\n"
     "            specStr = 0.68;\n"
     "            emissive = mix(lightLin, vec3(1.0), hotCtrl) * (coreMag * vGlowW * 2.15 * irBoost);\n"
+    "        } else if (model == 6) {\n"
+    "            /* Cyalume ChemLight Glowstick: ENTIRE polyethylene shell & flared cap tinted by chosen RGB! */\n"
+    "            vec3 rgbShell = mix(lightLin * 0.86, vec3(1.0), 0.12);\n"
+    "            baseCol = rgbShell * (1.0 + frost * 0.45);\n"
+    "            alpha   = clamp(0.80 + 0.16 * fresnel, 0.76, 0.96);\n"
+    "            specPow = 54.0;\n"
+    "            specStr = 0.42;\n"
+    "            float centerHot = clamp(pow(ndv, 0.95) * coreMag * vGlowW * mix(0.66, 0.50, isVis), 0.0, mix(0.88, 0.74, isVis));\n"
+    "            vec3 tubeCol = mix(lightLin, vec3(1.0), centerHot);\n"
+    "            emissive = tubeCol * (coreMag * vGlowW * 1.95 * irBoost);\n"
     "        } else {\n"
     "            /* HEL-STAR 6: Sleek smoked-tinted polycarbonate dome showing 4 reflector cups inside */\n"
     "            baseCol = mix(vec3(0.065, 0.072, 0.080), bodyLin * 0.25, 0.24) * (1.0 + frost * 0.6);\n"
@@ -1651,10 +1938,18 @@ static const char* const k_shellFragSrc =
     "        return;\n"
     "    } else if (matId == 2) {\n"
     "        /* Tactile colored switch dome (Vis = LED color tinted polymer, IR = tactical dark slate) */\n"
-    "        baseCol = mix(vec3(0.032, 0.036, 0.042), lightLin * 0.68, isVis) * (1.0 + fineGrain * 0.10);\n"
-    "        specPow = 32.0;\n"
-    "        specStr = 0.18;\n"
-    "        emissive = lightLin * (coreMag * vGlowW * 0.45);\n"
+    "        if (model == 6) {\n"
+    "            /* Cyalume Glowstick J-hook & bottom pinch: full RGB-colored molded plastic catching tube glow */\n"
+    "            baseCol = mix(lightLin * 0.90, vec3(1.0), 0.10) * (1.0 + fineGrain * 0.06);\n"
+    "            specPow = 40.0;\n"
+    "            specStr = 0.26;\n"
+    "            emissive = mix(lightLin, vec3(1.0), 0.25) * (coreMag * vGlowW * 1.05);\n"
+    "        } else {\n"
+    "            baseCol = mix(vec3(0.032, 0.036, 0.042), lightLin * 0.68, isVis) * (1.0 + fineGrain * 0.10);\n"
+    "            specPow = 32.0;\n"
+    "            specStr = 0.18;\n"
+    "            emissive = lightLin * (coreMag * vGlowW * 0.45);\n"
+    "        }\n"
     "    } else if (matId == 3) {\n"
     "        /* Matte black rubber / dark anodized switch tracks, knurled cap, IC chip */\n"
     "        baseCol = vec3(0.022, 0.024, 0.027) * (1.0 + fineGrain * 0.18);\n"
@@ -1687,12 +1982,20 @@ static const char* const k_shellFragSrc =
     "        specStr = 0.58;\n"
     "        emissive = lightLin * (coreMag * vGlowW * 0.35);\n"
     "    } else {\n"
-    "        /* matId == 5: Internal LED emitter dies / xenon flash tube (1:1 blazing core!) */\n"
-    "        baseCol = mix(vec3(0.18, 0.19, 0.16), lightLin * 0.45, 0.45);\n"
-    "        specPow = 64.0;\n"
-    "        specStr = 0.36;\n"
-    "        vec3 hot = mix(lightLin, vec3(1.0, 1.0, 1.0), clamp(coreMag * mix(0.90, 0.65, isVis) * coreSpan, 0.0, mix(0.98, 0.92, isVis)));\n"
-    "        emissive = hot * (coreMag * mix(4.20, 3.60, isVis));\n"
+    "        /* matId == 5: Internal LED emitter dies / xenon flash tube / ChemLight inner liquid core */\n"
+    "        if (model == 6) {\n"
+    "            baseCol = mix(lightLin * 0.95, vec3(1.0), 0.08);\n"
+    "            specPow = 54.0;\n"
+    "            specStr = 0.30;\n"
+    "            vec3 hot = mix(lightLin, vec3(1.0, 1.0, 1.0), clamp(coreMag * mix(0.80, 0.55, isVis), 0.0, mix(0.92, 0.80, isVis)));\n"
+    "            emissive = hot * (coreMag * mix(3.40, 2.85, isVis));\n"
+    "        } else {\n"
+    "            baseCol = mix(vec3(0.18, 0.19, 0.16), lightLin * 0.45, 0.45);\n"
+    "            specPow = 64.0;\n"
+    "            specStr = 0.36;\n"
+    "            vec3 hot = mix(lightLin, vec3(1.0, 1.0, 1.0), clamp(coreMag * mix(0.90, 0.65, isVis) * coreSpan, 0.0, mix(0.98, 0.92, isVis)));\n"
+    "            emissive = hot * (coreMag * mix(4.20, 3.60, isVis));\n"
+    "        }\n"
     "    }\n"
     "\n"
     "    float spec = pow(ndh, specPow) * specStr;\n"
